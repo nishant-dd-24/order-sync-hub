@@ -1,0 +1,30 @@
+[project]
+name = "order-sync-hub"
+version = "0.1.0"
+description = "Orders from Shopify to the ERP, stock from the ERP to Shopify. No lost orders, no duplicates."
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "fastapi==0.168.4",
+  "httpx==0.29.0",
+  "psycopg[binary]==3.3.11",
+  "psycopg-pool==3.3.4",
+  "pydantic==2.14.4",
+  "pydantic-settings==2.16.4",
+  "python-multipart==0.0.37",
+  "uvicorn==0.58.0",
+]
+
+[dependency-groups]
+dev = ["pytest==9.2.0"]
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+# "pip install ." brings in the dependencies only. The code runs from its folder.
+[tool.setuptools]
+py-modules = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

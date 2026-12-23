@@ -1,0 +1,33 @@
+name: order-sync-hub
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: hub
+      POSTGRES_DB: hub
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env first}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql   # not .../data: version 18 moved its data directory
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Over TCP. While the init scripts run, the server listens on its socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "hub", "-d", "hub"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    build: .
+    image: order-sync-hub
+    command: ["python", "-m", "hub", "migrate"]
+    environment:
+      DATABASE_URL: postgresql://hub:${POSTGRES_PASSWORD}@postgres:5432/hub
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
