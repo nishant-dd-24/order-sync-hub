@@ -1,0 +1,110 @@
+# order-sync-hub
+
+Orders go from Shopify to the ERP, stock comes back from the ERP to Shopify, and when one side is down, no order is lost or written twice.
+
+![The status page during an ERP outage: 37 orders are waiting, none lost](docs/waiting.png)
+
+## Start it
+
+You need Docker. Everything runs on your machine with a mock Shopify and a mock ERP, without any account.
+
+```sh
+cp .env.example .env
+docker compose up -d --build --wait
+docker compose run --rm n8n-init
+```
+
+`make up` does the same. Then open:
+
+| Address | What it is |
+|---|---|
+| http://localhost:8000 | The hub: is anything stuck or lost |
+| http://localhost:8001 | The shop's orders |
+| http://localhost:8002 | The ERP's orders |
+
+Play the outage:
+
+```sh
+make load      # 462 old orders, first load into the ERP
+make order     # one new order, it appears on both sides
+make outage    # stop the ERP
+make sale      # 37 orders come in, the hub keeps them
+make restore   # start the ERP again
+```
+
+Now choose **Review and replay** on the hub's page. After your approval all 500 orders are in the ERP, each written once. `make drift` then compares both systems, and `make tamper` gives it something to find.
+
+## Who owns what
+
+| Data | Owner | Direction |
+|---|---|---|
+| Orders, order lines, customer email | Shopify | Shopify → ERP |
+| Stock available to sell | ERP | ERP → Shopify |
+| Price, shipment status | ERP | Not synced |
+
+If both sides change the same record, the owner's value wins and the other value is logged in the table `conflicts`.
+
+![Architecture: webhooks are stored in Postgres first, a worker writes to both sides, a person approves replays in n8n](docs/architecture.png)
+
+## When something fails
+
+| What happens | What the hub does |
+|---|---|
+| The ERP is down | Stores the orders, tries again, then parks them and raises one alert. A person approves the replay in an n8n form |
+| Shopify sends a webhook twice | Stores it once |
+| Webhooks arrive in the wrong order | Keeps the newest version and drops older ones |
+| A webhook never arrives | Compares order counts with Shopify, reports the lost order and fetches it with the backfill form |
+| The worker dies in the middle of an order | Takes the event back after 60 seconds. The ERP gets the same ID and key again, so there is still one order |
+| Shopify asks to slow down, or the token expires | Waits as long as asked, or signs in again |
+| One order has a SKU the ERP does not know | Parks that order with the reason. All others go on |
+| Somebody edits stock in Shopify | Restores the ERP's figure and logs both values |
+| Somebody changes or deletes an order in the ERP | The nightly check reports it and repairs it after approval |
+| n8n is down | Orders and stock go on. The alert is sent once n8n is back |
+| The hub or its database is down | Shopify and the ERP get no 2xx answer and send their webhooks again. Orders they give up on show up in the count |
+
+## Connect your own ERP
+
+The hub talks to the ERP through one class, `Erp` in [hub/clients.py](hub/clients.py), with five methods:
+
+| Method | Has to |
+|---|---|
+| `ping` | Fail if the ERP is down |
+| `put_order` | Create or replace an order by its external ID. Return the ERP's number and the stock that is left |
+| `orders` | List the orders created since a date |
+| `stock` | List what is available to sell, each figure with a counter that rises with every change |
+| `read_webhook` | Check the signature of a stock webhook and read it |
+
+Report failures with `errors.check`, so that the hub knows whether to try again or to park the event. If your ERP has no webhooks for stock, the nightly check still finds and repairs differences.
+
+## Go live
+
+1. Create an app in Shopify's Dev Dashboard with the scopes `read_orders`, `read_inventory` and `write_inventory`. App and shop have to belong to the same Shopify organisation. Orders older than 60 days need extra access.
+2. In `.env`, set `SYNC_MODE=live` and replace every demo value. The hub refuses to start while one is left, or without a `DASHBOARD_PASSWORD`. Use the production values for retries noted there.
+3. Put TLS in front of the hub and n8n, and a sign-in in front of the backfill form.
+4. Run `python -m hub bootstrap` and read the plan. Then run it with `--apply`.
+5. Run `python -m hub subscribe --url https://…/webhooks/shopify`, and repeat it every night. Shopify removes subscriptions whose deliveries keep failing.
+
+This version has been tested against the mocks, which follow Shopify's documented rules. It has not run against a real shop or a real ERP yet.
+
+## Commands
+
+`python -m hub` with `migrate`, `api`, `worker`, `bootstrap`, `backfill`, `drift`, `replay`, `status` or `subscribe`. Add `--help` for the options. In the containers: `docker compose exec api python -m hub status`.
+
+## Tests
+
+```sh
+python3.13 -m venv .venv
+.venv/bin/pip install -U pip     # --group needs pip 25.1 or later
+.venv/bin/pip install . --group dev
+make test                       # needs the Postgres container
+make reset up stack-test        # the whole story against the running containers
+```
+
+The acceptance tests cover duplicates, late webhooks, outages, crashes, conflicts, lost webhooks and drift. The storm test mixes all of it at random with six workers and then checks that both sides agree. `make reset` deletes the demo's data.
+
+## Known limits
+
+- One shop, one Shopify location, one ERP. No bundles, and refunds change units, not money.
+- If a sale's webhook takes longer than `SETTLE_SECONDS`, its units can be back on sale for a moment and `conflicts` gets a false entry. The figures still end up right.
+- While orders keep streaming in, the number of lost orders can be too low. It is exact as soon as the shop is quiet for a few seconds.
+- The name on an approval form is typed, not verified. If you need proof of who approved, put the forms behind your own sign-in.

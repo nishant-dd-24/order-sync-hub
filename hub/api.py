@@ -65,7 +65,9 @@ Body = Annotated[bytes, Depends(raw_body)]
 def create_app(settings, http: httpx.Client | None = None) -> FastAPI:
     http = http or httpx.Client()
     shopify, erp = clients.Shopify(settings, http), clients.Erp(settings, http)
-    pool = ConnectionPool(settings.database_url, min_size=1, max_size=10, open=False, kwargs={"autocommit": True})
+    # Shopify waits five seconds. Without a database it has to hear so in time, and sends the webhook again.
+    pool = ConnectionPool(settings.database_url, min_size=1, max_size=10, open=False, timeout=4,
+                          kwargs={"autocommit": True})
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):

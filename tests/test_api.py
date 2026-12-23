@@ -53,6 +53,18 @@ def park_orders(world, count=1):
     world.erp_down = False
 
 
+# Without a database
+
+def test_shopify_hears_in_time_that_a_webhook_was_not_stored(world):
+    """It waits five seconds, and only an answer other than 2xx makes it send the webhook again."""
+    settings = world.settings.model_copy(update={"database_url": "postgresql://hub:hub@127.0.0.1:1/hub"})
+    with TestClient(create_app(settings, http=world.http), raise_server_exceptions=False) as api:
+        started = time.monotonic()
+        answer = api.post("/webhooks/shopify", content=b"{}")
+        assert answer.status_code >= 500
+        assert time.monotonic() - started < 4.8
+
+
 # Who may do what
 
 TOKEN_CALLS = [
