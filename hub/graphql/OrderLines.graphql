@@ -1,0 +1,8 @@
+query OrderLines($id: ID!, $after: String) {           # the rest of an order with more than 50 lines
+  order(id: $id) {
+    lineItems(first: 50, after: $after) {
+      nodes { sku currentQuantity originalUnitPriceSet { shopMoney { amount } } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}

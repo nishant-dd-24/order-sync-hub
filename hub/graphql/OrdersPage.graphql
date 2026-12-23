@@ -1,0 +1,6 @@
+query OrdersPage($filter: String!, $after: String) {   # filter: created_at:>='2026-11-01T00:00:00Z'
+  orders(first: 10, after: $after, query: $filter, sortKey: CREATED_AT) {
+    nodes { ...OrderFields }
+    pageInfo { hasNextPage endCursor }
+  }
+}

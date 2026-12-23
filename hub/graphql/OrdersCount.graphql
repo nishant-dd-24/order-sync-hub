@@ -1,0 +1,1 @@
+query OrdersCount($filter: String!) { ordersCount(query: $filter, limit: null) { count precision } }

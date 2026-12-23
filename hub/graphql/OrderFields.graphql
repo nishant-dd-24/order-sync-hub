@@ -1,0 +1,8 @@
+fragment OrderFields on Order {
+  legacyResourceId name createdAt updatedAt cancelledAt email currencyCode
+  currentTotalPriceSet { shopMoney { amount } }
+  lineItems(first: 50) {
+    nodes { sku currentQuantity originalUnitPriceSet { shopMoney { amount } } }
+    pageInfo { hasNextPage endCursor }
+  }
+}

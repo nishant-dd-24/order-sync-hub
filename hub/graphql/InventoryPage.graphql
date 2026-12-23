@@ -1,0 +1,9 @@
+query InventoryPage($location: ID!, $after: String) {
+  inventoryItems(first: 100, after: $after) {
+    nodes {
+      legacyResourceId sku tracked
+      inventoryLevel(locationId: $location) { quantities(names: ["available"]) { name quantity } }
+    }
+    pageInfo { hasNextPage endCursor }
+  }
+}
