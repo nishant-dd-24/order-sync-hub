@@ -30,14 +30,17 @@ class LostClaim(Exception):
     """The lease ran out and the event is no longer this worker's."""
 
 
-def enqueue(conn, *, source, delivery_id, topic, entity, version, payload) -> int | None:
+def enqueue(conn, *, source, delivery_id, topic, entity, version, payload,
+            status="pending", reason=None, error=None) -> int | None:
     """Store an event. Return its id, or None if this delivery is already here."""
     row = conn.execute(
-        """insert into events (source, delivery_id, topic, entity, version, payload)
-           values (%s, %s, %s, %s, %s, %s)
+        """insert into events (source, delivery_id, topic, entity, version, payload,
+                               status, reason, last_error, finished_at)
+           values (%s, %s, %s, %s, %s, %s, %s, %s, %s, case when %s then now() end)
            on conflict (source, delivery_id) do nothing
            returning id""",
-        (source, delivery_id, topic, entity, version, Jsonb(payload)),
+        (source, delivery_id, topic, entity, version, Jsonb(payload),
+         status, reason, error, status != "pending"),
     ).fetchone()
     return row[0] if row else None
 
@@ -68,17 +71,18 @@ def park(conn, event, reason, error) -> None:
     )
 
 
-def retry(conn, event, reason, error, *, max_attempts, base, cap, wait=0) -> None:
-    """Try again later, or park the event if this was its last attempt."""
+def retry(conn, event, reason, error, *, max_attempts, base, cap, wait=0) -> str:
+    """Try again later, or park the event if this was its last attempt. Return its new status."""
     if event.attempts >= max_attempts:
         park(conn, event, reason, error)
-        return
+        return "dead"
     _end_claim(
         conn, event,
         """status = 'pending', reason = %(reason)s, last_error = %(error)s,
            next_attempt_at = now() + make_interval(secs => %(delay)s)""",
         reason=reason, error=error, delay=backoff(event.attempts, base, cap, wait),
     )
+    return "pending"
 
 
 def settle(conn, event, seconds) -> None:
