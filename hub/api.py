@@ -5,17 +5,20 @@ import hmac
 import logging
 from contextlib import asynccontextmanager
 from datetime import date
+from pathlib import Path
 from typing import Annotated, Literal, Self
 
 import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from hub import clients, drift, errors, intake, load, queue, status
 
 log = logging.getLogger("hub.api")
+
+WEB = Path(__file__).parent / "web"
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
@@ -117,6 +120,21 @@ def create_app(settings, http: httpx.Client | None = None) -> FastAPI:
         return {"ok": True}
 
     # The page
+
+    def send_file(name: str) -> FileResponse:
+        return FileResponse(WEB / name, headers={
+            "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+                                       "img-src 'self' data:; base-uri 'none'; form-action 'none'; "
+                                       "frame-ancestors 'none'"})
+
+    @app.get("/", dependencies=for_viewers)
+    def page() -> FileResponse:
+        return send_file("index.html")
+
+    @app.get("/{name}", dependencies=for_viewers)
+    def page_file(name: Literal["app.css", "app.js"]) -> FileResponse:
+        return send_file(name)
 
     @app.get("/api/status", dependencies=for_viewers)
     def read_status(conn: Conn) -> dict:

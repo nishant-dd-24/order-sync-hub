@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>order-sync-hub</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header>
+    <span>order-sync-hub</span>
+    <span id="demo" hidden>Demo data</span>
+    <span id="updated" hidden><span class="unseen">Figures from </span><time id="clock"></time></span>
+  </header>
+
+  <main>
+    <div role="status">
+      <div class="headline">
+        <svg id="problem" class="icon" viewBox="0 0 16 16" role="img" aria-label="Problem" hidden>
+          <path fill="currentColor" fill-rule="evenodd" d="M8 1 15.5 14.5H.5L8 1Zm-.9 4.8.3 4.4h1.2l.3-4.4H7.1ZM8 11.1a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8Z"/>
+        </svg>
+        <h1 id="headline">Reading the queue.</h1>
+      </div>
+      <p id="detail" class="detail" hidden></p>
+    </div>
+    <p id="note" class="detail" hidden><span id="note-text"></span> <a id="note-link" target="_blank" rel="noopener"></a></p>
+    <p class="action">
+      <a id="open" class="button" target="_blank" rel="noopener" hidden><span id="open-text"></span><span class="unseen"> (opens in a new tab)</span></a>
+      <button id="press" class="button" type="button" hidden></button>
+    </p>
+    <p id="failed" class="failed" role="alert" hidden></p>
+    <noscript><p class="detail">This page needs JavaScript to read the queue. Without it, run: python -m hub status</p></noscript>
+
+    <section id="waiting" aria-labelledby="waiting-title" hidden>
+      <h2 id="waiting-title">Waiting orders</h2>
+      <table>
+        <thead>
+          <tr><th scope="col" class="order">Order</th><th scope="col" class="received">Received</th><th scope="col" class="tries number">Tries</th><th scope="col">What is wrong</th></tr>
+        </thead>
+        <tbody id="orders"></tbody>
+      </table>
+      <p id="more" class="more" hidden></p>
+    </section>
+
+    <dl id="facts" class="facts" hidden>
+      <div id="check" hidden><dt>Last check</dt><dd><time></time><span class="result"></span></dd></div>
+      <div id="activity" hidden><dt>Activity</dt><dd><time></time><span class="result"></span></dd></div>
+    </dl>
+  </main>
+</body>
+</html>

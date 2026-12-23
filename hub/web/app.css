@@ -1,0 +1,162 @@
+/* Tokens. The rules below use no raw colours, sizes or font names. */
+:root {
+  color-scheme: light dark;
+
+  --bg: #F3F5F1;
+  --ink: #1B2420;
+  --muted: #52605A;
+  --line: #76837B;
+  --action: #0B5D4E;
+  --problem: #9A3412;
+  --action-hover: color-mix(in srgb, var(--action) 85%, var(--ink));
+
+  --font: system-ui, sans-serif; /* slop-ok: DESIGN.md, the page must load offline with no font file */
+  --headline: 600 1.75rem/1.25 var(--font);
+  --body: 400 1rem/1.5 var(--font);
+  --label: 600 1rem/1.5 var(--font);
+  --table: 400 0.875rem/1.45 var(--font);
+  --table-head: 600 0.875rem/1.45 var(--font);
+
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-10: 2.5rem;
+
+  --page: 60rem;
+  --measure: 65ch;
+  --column: 7rem;
+  --order: 8rem;
+  --received: 9rem;
+  --tries: 4rem;
+  --icon: 1rem;
+  --control: 2.75rem;
+  --radius: 4px;
+  --rule: 1px solid var(--line);
+  --focus: 2px solid var(--ink);
+  --thick: 2px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141A17;
+    --ink: #E6ECE8;
+    --muted: #A3B1AA;
+    --line: #66746C;
+    --action: #7CC7B2;
+    --problem: #F0946A;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0 auto;
+  max-width: var(--page);
+  padding: var(--space-4);
+  background: var(--bg);
+  color: var(--ink);
+  font: var(--body);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+h1, h2, p, dl, dd { margin: 0; }
+h1 { font: var(--headline); }
+h2 { font: var(--label); }
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-6);
+  color: var(--muted);
+}
+header :first-child { margin-inline-end: auto; }
+
+main { padding-block: var(--space-10); }
+
+/* The answer. The icon is the only part of a problem that takes a colour. */
+.headline { display: flex; gap: var(--space-3); font: var(--headline); }
+.icon {
+  flex: none;
+  width: var(--icon);
+  height: var(--icon);
+  margin-block-start: calc((1lh - var(--icon)) / 2); /* centred on the first line */
+  color: var(--problem);
+}
+.detail { max-width: var(--measure); margin-block-start: var(--space-2); }
+.action { margin-block-start: var(--space-6); }
+.failed { margin-block-start: var(--space-2); }
+
+a { color: inherit; text-underline-offset: var(--space-1); }
+a:hover { text-decoration-thickness: var(--thick); }
+:focus-visible { outline: var(--focus); outline-offset: var(--thick); }
+
+.button {
+  display: inline-block;
+  min-height: var(--control);
+  padding: var(--space-2) var(--space-4);
+  border: var(--rule);
+  border-color: transparent;
+  border-radius: var(--radius);
+  background: var(--action);
+  color: var(--bg);
+  font: var(--label);
+  text-decoration: none;
+  cursor: pointer;
+}
+.button:hover { background: var(--action-hover); }
+.button:active { background: var(--ink); }
+.button:disabled { background: none; border-color: var(--line); color: var(--muted); cursor: default; }
+
+section { margin-block-start: var(--space-10); }
+table {
+  width: 100%;
+  table-layout: fixed; /* columns keep their place while the figures change */
+  margin-block-start: var(--space-2);
+  border-collapse: collapse;
+  font: var(--table);
+  font-variant-numeric: tabular-nums;
+}
+th { font: var(--table-head); text-align: start; overflow-wrap: normal; }
+.order { width: var(--order); }
+.received { width: var(--received); }
+.tries { width: var(--tries); }
+th, td { padding: var(--space-2) var(--space-4) var(--space-2) 0; border-block-end: var(--rule); vertical-align: top; }
+th:last-child, td:last-child { padding-inline-end: 0; }
+.number { text-align: end; }
+.short { white-space: nowrap; }
+.more { margin-block-start: var(--space-2); font: var(--table); color: var(--muted); }
+
+/* One line per fact: what, when, result. */
+.facts { margin-block-start: var(--space-10); }
+.facts div { display: grid; grid-template-columns: var(--column) var(--column) 1fr; padding-block: var(--space-1); }
+.facts dt { color: var(--muted); }
+.facts dd { display: contents; }
+
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (min-width: 40rem) {
+  body { padding: var(--space-6) var(--space-10); }
+}
+
+@media (max-width: 39.99rem) {
+  :root { --order: 4.5rem; --received: 5.25rem; --tries: 3rem; }
+  th, td { padding-inline-end: var(--space-3); }
+  .facts div { grid-template-columns: var(--column) 1fr; padding-block: var(--space-2); }
+  .facts .result { grid-column: 1 / -1; }
+}
+
+@media (forced-colors: active) {
+  .button { border-color: ButtonText; }
+  .icon { color: CanvasText; }
+}

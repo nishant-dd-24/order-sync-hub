@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     drift_recheck_seconds: float = 1
     worker_threads: int = 4
     n8n_alert_url: str = ""  # empty switches alerts off
+    n8n_webhook_url: str = "http://localhost:5678/"  # where people reach n8n's forms
     alert_quiet_seconds: float = 3
     slack_webhook_url: str = ""
     payload_days: int = 30

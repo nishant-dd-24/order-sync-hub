@@ -21,7 +21,7 @@ x-n8n: &n8n
     DB_POSTGRESDB_USER: hub
     DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
     N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
-    N8N_WEBHOOK_URL: http://localhost:5678/
+    N8N_WEBHOOK_URL: ${N8N_WEBHOOK_URL}
     # Workflows can reach the hub and no other private address.
     N8N_SSRF_PROTECTION_ENABLED: "true"
     N8N_SSRF_ALLOWED_HOSTNAMES: api

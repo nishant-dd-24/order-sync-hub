@@ -1,6 +1,7 @@
 """The web server, the command line and the housekeeping loop."""
 
 import json
+import re
 import time
 from threading import Event, Thread
 from uuid import uuid4
@@ -91,6 +92,28 @@ def test_viewer_calls_need_the_password_once_there_is_one(new_world):
 def test_viewer_calls_are_open_in_the_demo(api):
     assert api.get("/api/status").status_code == 200
     assert api.get("/healthz").json() == {"ok": True}
+
+
+# The page
+
+
+def test_page_and_its_files_need_the_password_too(new_world):
+    world = new_world(dashboard_password="secret")
+    with TestClient(create_app(world.settings, http=world.http)) as api:
+        for path in ("/", "/app.css", "/app.js"):
+            assert api.get(path).status_code == 401
+            assert api.get(path, auth=("ops", "secret")).status_code == 200
+
+
+def test_page_loads_nothing_from_elsewhere(api):
+    page = api.get("/")
+
+    assert page.headers["Content-Type"].startswith("text/html")
+    assert "default-src 'none'" in page.headers["Content-Security-Policy"]
+    assert "Reading the queue." in page.text, "not a word about figures before the first answer"
+    for path in ("/", "/app.css", "/app.js"):
+        assert not re.search(r"""["'(=]\s*(https?:)?//""", api.get(path).text)
+    assert "innerHTML" not in api.get("/app.js").text
 
 
 # Webhooks
@@ -314,6 +337,35 @@ def test_status_reports_the_last_check_and_activity(world, api):
     assert {key: status["check"][key] for key in ("orders_shopify", "orders_erp", "skus", "differences")} == {
         "orders_shopify": 2, "orders_erp": 2, "skus": 80, "differences": 0}
     assert status["activity"]["text"] == "First load queued 2 orders"
+
+
+def test_status_says_how_much_of_the_last_check_matched(world, api):
+    world.shopify.place_orders(5)
+    world.settle()
+    world.http.delete("http://erp/_mock/orders/shopify:1001")
+    world.http.patch("http://erp/_mock/orders/shopify:1002", json={"total": "1", "currency": "EUR"})
+    world.shopify.set_stock("SKU-080", 3, silent=True)
+    run = api.post("/api/drift/run", headers=TOKEN).json()["run_id"]
+
+    check = api.get("/api/status").json()["check"]
+    assert (check["orders_shopify"], check["order_differences"], check["stock_differences"]) == (5, 2, 1)
+    assert check["repair_approved"] is False
+
+    api.post(f"/api/drift/{run}/repair", headers=TOKEN, json={"approved_by": "Nishant"})
+    assert api.get("/api/status").json()["check"]["repair_approved"] is True
+
+
+def test_status_names_parked_stock_updates(world, api):
+    world.shopify.unstock("SKU-009")
+    world.erp.set_stock("SKU-009", 1)
+    world.settle()
+
+    status = api.get("/api/status").json()
+
+    assert status["orders"]["parked"] == 0
+    assert status["parked_stock"] == {
+        "count": 1, "newest": [{"sku": "SKU-009", "text": "The item is not stocked at this location"}]}
+    assert status["backfill_url"] == "http://localhost:5678/form/backfill"
 
 
 # Housekeeping

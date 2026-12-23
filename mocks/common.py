@@ -7,6 +7,7 @@ import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import asynccontextmanager, contextmanager
+from pathlib import Path
 from threading import Event, RLock, Thread
 
 import httpx
@@ -15,6 +16,14 @@ from fastapi.concurrency import run_in_threadpool
 
 SKUS = [f"SKU-{number:03d}" for number in range(1, 81)]
 UNITS = 500
+SHOWN = 50  # orders on the mock's page
+
+WEB = Path(__file__).parent / "web"
+PAGE = {
+    "/": (WEB / "page.html", "text/html; charset=utf-8"),
+    "/page.js": (WEB / "page.js", "text/javascript; charset=utf-8"),
+    "/app.css": (WEB.parent.parent / "hub" / "web" / "app.css", "text/css; charset=utf-8"),
+}
 
 
 class Mock:
@@ -48,6 +57,10 @@ class Mock:
     def state(self) -> dict:
         raise NotImplementedError
 
+    def newest_orders(self) -> dict:
+        """What the mock's page shows: title, count, columns, rows."""
+        raise NotImplementedError
+
     @contextmanager
     def change(self) -> Iterator[sqlite3.Connection]:
         """One transaction, one thread at a time. Inside another one it joins that one."""
@@ -75,6 +88,11 @@ class Mock:
                 return httpx.Response(200, json={"ok": True})
             if request.method == "GET" and request.url.path == "/_mock/state":
                 return httpx.Response(200, json=self.state())
+            if request.method == "GET" and request.url.path == "/_mock/orders":
+                return httpx.Response(200, json=self.newest_orders())
+            if request.method == "GET" and request.url.path in PAGE:
+                file, kind = PAGE[request.url.path]
+                return httpx.Response(200, content=file.read_bytes(), headers={"Content-Type": kind})
             return self.answer(request.method, request.url.path, request)
 
     # Webhooks

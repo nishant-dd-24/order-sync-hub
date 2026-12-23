@@ -123,8 +123,8 @@ def show_status(conn, settings, options) -> str:
                else f"{orders['shopify']} in Shopify, {orders['lost']} lost")
     lines = [f"Orders: {orders['parked']} parked, {orders['moving']} on their way, {orders['in_erp']} in the ERP, "
              f"{counted}."]
-    if now["stock_parked"]:
-        lines.append(f"{status.plural(now['stock_parked'], 'stock update')} parked.")
+    if now["parked_stock"]["count"]:
+        lines.append(f"{status.plural(now['parked_stock']['count'], 'stock update')} parked.")
     for side, name in (("erp", "The ERP"), ("shopify", "Shopify")):
         if not now[side]["ok"]:
             lines.append(f"{name} has not answered since {now[side]['since'].astimezone():%H:%M:%S %Z}.")

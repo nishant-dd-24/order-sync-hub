@@ -630,6 +630,38 @@ def test_orders_can_be_changed_behind_the_hubs_back(erp):
     assert (after["stock"], after["writes"], after["outbox"]) == (before["stock"], before["writes"], before["outbox"])
 
 
+# The pages for the video
+
+
+def test_shop_page_lists_the_newest_orders_first(shopify):
+    client = shop_client(shopify)
+    shopify.place_order({"SKU-001": 2, "SKU-002": 1})
+    cancelled = shopify.place_order({"SKU-003": 1})
+    shopify.cancel_order(cancelled)
+
+    assert client.get("/").headers["Content-Type"].startswith("text/html")
+    assert client.get("/app.css").text == (ROOT / "hub" / "web" / "app.css").read_text()
+    assert "fetch" in client.get("/page.js").text
+    listed = client.get("/_mock/orders").json()
+    assert (listed["title"], listed["count"]) == ("Shopify", 2)
+    assert listed["columns"] == ["Order", "Placed", "Units", "Total"]
+    assert [row[0] for row in listed["rows"]] == ["#1002", "#1001"]
+    assert listed["rows"][0][2:] == ["Cancelled", listed["rows"][0][3]]
+    assert listed["rows"][1][2] == 3
+
+
+def test_erp_page_lists_the_newest_orders_first(erp):
+    client = erp_client(erp)
+    put(client, erp_order(order_id=1001), "a")
+    put(client, erp_order({"SKU-001": 2}, order_id=1002, total="1490.5"), "b")
+
+    assert client.get("/").headers["Content-Type"].startswith("text/html")
+    listed = client.get("/_mock/orders").json()
+    assert (listed["title"], listed["count"]) == ("ERP", 2)
+    assert listed["columns"] == ["Number", "Shopify order", "Units", "Total"]
+    assert listed["rows"] == [["SO10002", "#1002", 2, "USD 1,490.50"], ["SO10001", "#1001", 3, "USD 30.00"]]
+
+
 # State across a restart
 
 

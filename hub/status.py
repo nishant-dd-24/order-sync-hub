@@ -30,12 +30,12 @@ with waiting as (
 
 def explain(reason: str | None) -> str:
     if reason is None:
-        return "On its way"
+        return "Nothing, it is on its way"
     return REASONS.get(reason, f"The ERP refused it: {reason}")
 
 
 def plural(number: int, noun: str) -> str:
-    return f"{number} {noun}" if number == 1 else f"{number} {noun}s"
+    return f"{number} {noun}" if number == 1 else f"{number:,} {noun}s"
 
 
 def summary(conn) -> dict:
@@ -72,6 +72,8 @@ def read(conn, settings) -> dict:
     sides = {side["name"]: side for side in rows("select * from endpoints")}
     alerts = {alert["kind"]: alert for alert in rows(
         "select kind, text, approval_url, created_at from alerts where status = 'open' order by id")}
+    parked_stock = rows("""select substr(entity, 7) as sku, reason from events
+                            where status = 'dead' and entity like 'stock:%%' order by finished_at desc, id desc""")
     activity = row("select at, actor, action, detail from audit_log order by id desc limit 1")
     return {
         "now": row("select now()")["now"],
@@ -79,15 +81,23 @@ def read(conn, settings) -> dict:
         "orders": {"in_erp": row("select count(*) from order_state")["count"], **counts, **counted},
         "events": row("""select count(*) filter (where status in ('pending','in_progress')) as pending,
                                 count(*) filter (where status = 'dead') as parked from events"""),
-        "stock_parked": row("select count(*) from events where status = 'dead' and entity like 'stock:%%'")["count"],
+        "parked_stock": {"count": len(parked_stock), "newest": [
+            {"sku": update["sku"], "text": explain(update["reason"])} for update in parked_stock[:3]]},
         "waiting": [{**order, "text": explain(order["reason"])} for order in waiting],
         **{name: sides.get(name) or {"name": name, "ok": True, "since": None, "last_error": None}
            for name in ("shopify", "erp")},
         "alert": alerts.get("dead_letters"),
         "left_parked": _left_parked(row),
-        "check": row("""select finished_at, orders_shopify, orders_erp, orders_waiting, skus, differences
-                          from drift_runs where finished_at is not null order by id desc limit 1"""),
+        "check": row("""
+            select r.finished_at, r.orders_shopify, r.orders_erp, r.orders_waiting, r.skus, r.differences,
+                   count(distinct i.entity) filter (where i.entity like 'order:%%' and i.kind <> 'extra_in_erp')
+                     as order_differences,
+                   count(distinct i.entity) filter (where i.entity like 'stock:%%') as stock_differences,
+                   coalesce(bool_or(i.repair_queued_at is not null), false) as repair_approved
+              from drift_runs r left join drift_items i on i.run_id = r.id
+             where r.finished_at is not null group by r.id order by r.id desc limit 1"""),
         "check_alert": alerts.get("drift"),
+        "backfill_url": settings.n8n_webhook_url.rstrip("/") + "/form/backfill",
         "activity": activity and {"at": activity["at"], "text": _describe(**activity)},
     }
 

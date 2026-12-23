@@ -17,7 +17,7 @@ from uuid import uuid4
 import httpx
 from fastapi import FastAPI
 
-from mocks.common import SKUS, UNITS, Mock, serve
+from mocks.common import SHOWN, SKUS, UNITS, Mock, serve
 
 SHOP_TIME = timezone(timedelta(hours=-5))
 SECOND = 1_000_000  # the clock counts microseconds
@@ -97,6 +97,19 @@ class Shopify(Mock):
                 "stock": {row["sku"]: row["available"] for row in db.execute("select * from items order by id")},
                 "outbox": db.execute("select count(*) from outbox").fetchone()[0],
             }
+
+    def newest_orders(self) -> dict:
+        with self.change() as db:
+            orders = db.execute("select * from orders order by id desc limit ?", (SHOWN,)).fetchall()
+            rows = []
+            for order in orders:
+                lines = json.loads(order["lines"])
+                rows.append([
+                    f"#{order['id']}", datetime.fromtimestamp(order["created_at"] // SECOND, SHOP_TIME).strftime("%d %b %H:%M"),
+                    "Cancelled" if order["cancelled_at"] else sum(line["current_quantity"] for line in lines),
+                    f"USD {total(lines):,.2f}"])
+            return {"title": "Shopify", "count": self.state()["orders"],
+                    "columns": ["Order", "Placed", "Units", "Total"], "rows": rows}
 
     # What people do in the shop
 

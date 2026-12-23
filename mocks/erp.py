@@ -6,12 +6,13 @@ import json
 import os
 from collections import Counter
 from datetime import datetime
+from decimal import Decimal
 from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI
 
-from mocks.common import SKUS, UNITS, Mock, serve
+from mocks.common import SHOWN, SKUS, UNITS, Mock, serve
 
 PAGE = 100
 
@@ -55,6 +56,17 @@ class Erp(Mock):
                 "stock": {row["sku"]: row["available"] for row in db.execute("select * from stock order by sku")},
                 "outbox": db.execute("select count(*) from outbox").fetchone()[0],
             }
+
+    def newest_orders(self) -> dict:
+        with self.change() as db:
+            rows = []
+            for row in db.execute("select * from orders order by number desc limit ?", (SHOWN,)).fetchall():
+                order = json.loads(row["body"])
+                rows.append([f"SO{row['number']}", order["name"],
+                             "Cancelled" if order["cancelled"] else units_of(order).total(),
+                             f"{order['currency']} {Decimal(order['total']):,.2f}"])
+            return {"title": "ERP", "count": self.state()["orders"],
+                    "columns": ["Number", "Shopify order", "Units", "Total"], "rows": rows}
 
     def set_stock(self, sku: str, available: int) -> None:
         """Goods received, or a stock count."""
