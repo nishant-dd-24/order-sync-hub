@@ -14,6 +14,7 @@ import httpx
 from hub import errors, orders
 
 TIMEOUT = httpx.Timeout(15, connect=5)
+PATIENCE = 5  # how often a long read waits before it gives up
 GRAPHQL_PATH = "/admin/api/2026-10/graphql.json"
 
 
@@ -38,13 +39,29 @@ class Shopify:
         """The order as it is now, or None if it is gone, and the version of this read."""
         data, version = self._ask("OrderById", id=f"gid://shopify/Order/{number}")
         node = data["order"]
-        return node and orders.from_graphql(node, self._lines(node)), version
+        return node and orders.from_graphql(node, self._lines(node, self._ask)), version
 
-    def _lines(self, node: dict) -> list[dict]:
+    def orders(self, search: str):
+        """Yield every order found, oldest first, with the version of the read."""
+        after = None
+        while True:
+            data, version = self._ask_patiently("OrdersPage", filter=search, after=after)
+            for node in data["orders"]["nodes"]:
+                yield orders.from_graphql(node, self._lines(node, self._ask_patiently)), version
+            page = data["orders"]["pageInfo"]
+            if not page["hasNextPage"]:
+                return
+            after = page["endCursor"]
+
+    def count_orders(self, search: str) -> int:
+        data, _ = self._ask("OrdersCount", filter=search)
+        return data["ordersCount"]["count"]
+
+    def _lines(self, node: dict, ask) -> list[dict]:
         lines, page = list(node["lineItems"]["nodes"]), node["lineItems"]["pageInfo"]
         while page["hasNextPage"]:
-            data, _ = self._ask("OrderLines", id=f"gid://shopify/Order/{node['legacyResourceId']}",
-                                after=page["endCursor"])
+            data, _ = ask("OrderLines", id=f"gid://shopify/Order/{node['legacyResourceId']}",
+                          after=page["endCursor"])
             if data["order"] is None:
                 raise errors.Retry("shopify_unavailable", "The order disappeared while its lines were read")
             lines += data["order"]["lineItems"]["nodes"]
@@ -55,7 +72,7 @@ class Shopify:
         """Yield every tracked item with a SKU: SKU, item ID, available (None if not stocked), version."""
         after = None
         while True:
-            data, version = self._ask("InventoryPage", location=self.location, after=after)
+            data, version = self._ask_patiently("InventoryPage", location=self.location, after=after)
             for node in data["inventoryItems"]["nodes"]:
                 if node["sku"] and node["tracked"]:
                     yield node["sku"], int(node["legacyResourceId"]), _available(node), version
@@ -81,6 +98,15 @@ class Shopify:
         for error in data["inventorySetQuantities"]["userErrors"]:
             raise errors.from_code(error["code"], error["message"])
         return version
+
+    def _ask_patiently(self, name: str, **variables) -> tuple[dict, int]:
+        """For long reads. No event stands behind them that could be tried again later."""
+        for _ in range(PATIENCE):
+            try:
+                return self._ask(name, **variables)
+            except errors.Retry as error:
+                time.sleep(max(error.wait, 1))
+        return self._ask(name, **variables)
 
     def _ask(self, name: str, **variables) -> tuple[dict, int]:
         """Send a document. Return its data and the version: Shopify's clock, in whole seconds rounded down."""

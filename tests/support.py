@@ -3,6 +3,7 @@
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
 from threading import Event, Thread
 from uuid import uuid4
 
@@ -12,7 +13,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.rows import namedtuple_row
 
-from hub import clients, intake, load, worker
+from hub import clients, drift, intake, load, worker
 from hub.__main__ import migrate
 from hub.config import Settings
 from mocks.erp import Erp
@@ -48,7 +49,8 @@ class World:
             "database_url": url, "sync_mode": "mock", "hub_token": "hub-token", "dashboard_password": "",
             "orders_since": "2026-11-01", "shopify_shop": "shop", "shopify_client_id": "app",
             "shopify_client_secret": "shop-secret", "shopify_location_id": 1, "erp_base_url": "http://erp",
-            "erp_token": "erp-token", "erp_webhook_secret": "erp-secret"} | settings, _env_file=None)
+            "erp_token": "erp-token", "erp_webhook_secret": "erp-secret",
+            "drift_recheck_seconds": 0} | settings, _env_file=None)
         self.shopify = Shopify(":memory:", "http://hub", client_id="app", client_secret="shop-secret")
         self.erp = Erp(":memory:", "http://hub", token="erp-token", webhook_secret="erp-secret")
         self.erp_down = False
@@ -85,6 +87,16 @@ class World:
 
     def pair(self) -> dict:
         return load.pair_skus(self.conn, self.shopify_client, self.erp_client)
+
+    def bootstrap(self, apply: bool = True) -> dict:
+        return load.bootstrap(self.conn, self.shopify_client, self.erp_client, self.settings, apply=apply)
+
+    def backfill(self, first: str, last: str, apply: bool = True) -> dict:
+        return load.backfill(self.conn, self.shopify_client, self.settings, date.fromisoformat(first),
+                             date.fromisoformat(last), apply=apply, by="Nishant")
+
+    def drift(self) -> dict:
+        return drift.run(self.conn, self.shopify_client, self.erp_client, self.settings)
 
     def step(self, conn=None) -> bool:
         return worker.step(conn or self.conn, self.shopify_client, self.erp_client, self.settings)
@@ -173,6 +185,10 @@ class World:
 
     def erp_units(self, number: int) -> dict[str, int]:
         return {line["sku"]: line["quantity"] for line in self.erp_orders()[number]["lines"]}
+
+    def stock_writes(self) -> int:
+        """How often the hub wrote stock to Shopify."""
+        return self.shopify.db.execute("select count(*) from idempotency_keys").fetchone()[0]
 
     def shopify_shows(self, sku: str) -> int:
         return self.shopify.state()["stock"][sku]

@@ -11,7 +11,7 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from hub import errors, orders, queue
+from hub import drift, errors, housekeeping, orders, queue
 from hub.config import Settings
 from support import Killed, World, fresh_schema
 
@@ -21,9 +21,10 @@ def new_world():
     """Makes a world whose SKUs are paired. Keyword arguments are settings."""
     worlds = []
     with fresh_schema() as url:
-        def make(**settings):
+        def make(pair=True, **settings):
             worlds.append(World(url, **settings))
-            worlds[-1].pair()
+            if pair:
+                worlds[-1].pair()
             return worlds[-1]
         yield make
         for world in worlds:
@@ -85,6 +86,39 @@ def test_late_update_is_dropped_after_the_order_was_changed_back(world):
     world.assert_stock_is_equal()
 
 
+# 3
+def test_outage_then_replay_has_no_duplicates(world):
+    world.shopify.place_orders(463)
+    world.settle()
+    assert world.erp.state()["writes"] == 463
+
+    world.erp_down = True
+    world.shopify.place_orders(37)
+    world.settle()
+
+    parked = world.query("select * from events where status = 'dead'")
+    assert len(parked) == 37
+    assert {(event.reason, event.attempts) for event in parked} == {("erp_unavailable", 3)}
+    assert world.conflicts() == []
+    assert len(world.erp_orders()) == 463
+
+    world.erp_down = False
+    world.erp.set_stock("SKU-001", 700)
+    world.settle()
+    waiting = world.value("select coalesce(sum(units), 0) from waiting_units where sku = 'SKU-001'")
+    assert waiting > 0, "the outage has to include an order for SKU-001, or this proves nothing"
+    assert world.shopify_shows("SKU-001") == 700 - waiting
+
+    assert queue.replay(world.conn, "Nishant") == 37
+    world.settle()
+
+    assert len(world.erp_orders()) == 500
+    assert world.erp.state()["writes"] == 500
+    assert world.open_events() == 0
+    assert world.conflicts() == []
+    world.assert_stock_is_equal()
+
+
 # 4
 def test_stock_conflict_follows_owner(world):
     world.erp.set_stock("SKU-007", 42)
@@ -143,6 +177,36 @@ def test_order_brings_the_new_erp_stock_with_it(world):
     world.settle()
     from_erp = [event for event in world.events() if event.source == "erp"]
     assert [(event.status, event.reason) for event in from_erp] == [("skipped", "echo")]
+
+
+# 6
+def test_nightly_check_finds_seeded_drift(world):
+    world.shopify.place_orders(500, silent=True)
+    world.bootstrap()
+    world.settle()
+    clean = world.drift()
+    assert (clean["orders_shopify"], clean["orders_erp"], clean["skus"], clean["differences"]) == (500, 500, 80, 0)
+
+    for number in (1010, 1020, 1030):
+        world.http.delete(f"http://erp/_mock/orders/shopify:{number}")
+    world.http.patch("http://erp/_mock/orders/shopify:1040", json={"total": "1"})
+    world.shopify.set_stock("SKU-005", 3, silent=True)
+    found = world.drift()
+
+    assert found["differences"] == 5
+    assert {(item["entity"], item["kind"], item["field"]) for item in found["items"]} == {
+        ("order:1010", "missing_in_erp", None), ("order:1020", "missing_in_erp", None),
+        ("order:1030", "missing_in_erp", None), ("order:1040", "field_mismatch", "total"),
+        ("stock:SKU-005", "field_mismatch", "available")}
+    assert world.open_events() == 0, "the check only reports"
+
+    assert drift.repair(world.conn, found["run_id"], "Nishant") == 5
+    assert drift.repair(world.conn, found["run_id"], "Nishant") == 0, "a second approval changes nothing"
+    world.settle()
+
+    assert world.drift()["differences"] == 0
+    assert world.open_events() == 0
+    world.assert_stock_is_equal()
 
 
 # 7
@@ -383,6 +447,68 @@ def test_shopify_says_wait_or_sign_in_again(world):
     assert (event.status, event.attempts) == ("applied", 1)
 
 
+# 17
+def test_bootstrap_loads_old_orders_without_raising_stock(new_world):
+    world = new_world(pair=False)
+    world.shopify.place_orders(50, silent=True)
+
+    plan = world.bootstrap(apply=False)
+    assert (plan["paired"], plan["create"], plan["applied"]) == (80, 50, False)
+    for table in ("sku_map", "stock_state", "events", "audit_log"):
+        assert world.value(f"select count(*) from {table}") == 0
+
+    done = world.bootstrap()
+    assert (done["paired"], done["create"], done["applied"]) == (80, 50, True)
+    assert world.value("select count(*) from events where topic = 'stock.check'") == 0, "the figures agree already"
+    world.settle()
+
+    assert len(world.erp_orders()) == 50
+    assert world.stock_writes() == 0
+    assert world.open_events() == 0
+    world.assert_stock_is_equal()
+
+    again = world.bootstrap()
+    world.settle()
+    assert (again["create"], again["update"], again["unchanged"]) == (0, 0, 50)
+    assert world.erp.state()["writes"] == 50
+
+
+def test_bootstrap_corrects_stock_that_differs_from_the_start(new_world):
+    world = new_world(pair=False)
+    world.shopify.place_orders(10, silent=True)
+    world.shopify.set_stock("SKU-001", 7, silent=True)
+    world.bootstrap()
+
+    world.settle()
+
+    world.assert_stock_is_equal()
+    assert world.stock_writes() == 1
+
+
+# 18
+def test_bootstrap_while_workers_are_running(new_world):
+    world = new_world(pair=False)
+    world.shopify.place_orders(200, silent=True)
+    started = []
+
+    def done():
+        if not started:
+            started.append(world.bootstrap())
+            world.shopify.place_orders(20)
+        world.deliver()
+        return (not world.skip_waits() and not world.shopify.waiting() and not world.erp.waiting()
+                and not world.value("select count(*) from events where status in ('pending','in_progress')"))
+
+    world.run_workers(6, until=done)
+    world.settle()
+
+    assert len(world.erp_orders()) == 220
+    assert world.erp.state()["writes"] == 220
+    assert world.open_events() == 0
+    assert world.query("select * from stock_view where explained <> expected") == []
+    world.assert_stock_is_equal()
+
+
 # 19
 def test_orders_from_before_the_start_date_are_left_alone(new_world):
     world = new_world(orders_since="2026-11-03")
@@ -392,6 +518,205 @@ def test_orders_from_before_the_start_date_are_left_alone(new_world):
 
     assert world.outcomes("order:%") == [("skipped", "before_start")]
     assert world.erp_orders() == {}
+
+
+# 20
+def test_repair_writes_the_current_order_not_the_one_the_check_saw(world):
+    order = world.shopify.place_order({"SKU-001": 1})
+    world.settle()
+    world.http.patch(f"http://erp/_mock/orders/shopify:{order}", json={"total": "1"})
+    found = world.drift()
+    assert found["differences"] == 1
+
+    world.shopify.edit_order(order, {"SKU-001": 4}, silent=True)
+    drift.repair(world.conn, found["run_id"], "Nishant")
+    world.settle()
+
+    assert world.erp_units(order) == {"SKU-001": 4}
+    assert world.drift()["differences"] == 0
+
+
+# 21
+def test_lost_webhook_is_counted_and_backfilled(world):
+    world.http.post("http://shop/_mock/faults", json={"drop": 1})
+    world.shopify.place_orders(4)
+    world.settle()
+
+    count_orders(world)
+    assert world.value("select missing from order_count") == 1
+
+    preview = world.backfill("2026-11-02", "2026-11-02", apply=False)
+    assert preview == {"create": 1, "update": 0, "unchanged": 3, "dry_run": True}
+    assert world.open_events() == 0
+    assert world.backfill("2026-11-02", "2026-11-02") == {"create": 1, "update": 0, "unchanged": 3, "dry_run": False}
+    world.settle()
+
+    assert len(world.erp_orders()) == 4
+    assert world.drift()["differences"] == 0
+    world.assert_stock_is_equal()
+    count_orders(world)
+    assert world.value("select missing from order_count") == 0
+    assert world.query("select actor, action, detail ->> 'dry_run' as dry_run from audit_log order by id") == [
+        ("Nishant", "backfill", "true"), ("Nishant", "backfill", "false")]
+
+
+def count_orders(world):
+    """Take a count and compare it, as the housekeeping loop does over a few seconds."""
+    world.conn.execute("update order_count set counted_at = counted_at - interval '1 minute'")
+    housekeeping.count_orders(world.conn, world.shopify_client, world.settings)
+    world.conn.execute("update order_count_reading set counted_at = counted_at - interval '5 seconds'")
+    housekeeping.count_orders(world.conn, world.shopify_client, world.settings)
+
+
+def test_order_under_way_is_not_reported_as_lost(world):
+    world.shopify.place_order({"SKU-001": 1})
+    housekeeping.count_orders(world.conn, world.shopify_client, world.settings)
+    housekeeping.count_orders(world.conn, world.shopify_client, world.settings)
+    assert world.value("select count(*) from order_count") == 0, "five seconds have to pass first"
+
+    world.deliver()
+    world.conn.execute("update order_count_reading set counted_at = counted_at - interval '5 seconds'")
+    housekeeping.count_orders(world.conn, world.shopify_client, world.settings)
+
+    [count] = world.query("select shopify, missing from order_count")
+    assert (count.shopify, count.missing) == (1, 0)
+    assert world.value("select count(*) from order_count_reading") == 0, "the next count is not due yet"
+
+
+def test_order_that_cannot_be_read_is_not_reported_as_lost(world):
+    deliver_order(world, lambda order: {"id": order["id"]})
+    deliver_order(world, lambda order: {})
+
+    count_orders(world)
+
+    assert world.value("select missing from order_count") == 0
+
+
+# 22
+def test_stock_never_goes_below_zero_in_shopify(world):
+    world.erp.set_stock("SKU-001", 3)
+    world.settle()
+    world.erp_down = True
+    world.shopify.place_order({"SKU-001": 2})
+    world.shopify.place_order({"SKU-001": 3})
+    world.settle()
+
+    world.erp_down = False
+    queue.replay(world.conn, "Nishant")
+    world.settle()
+
+    assert world.erp.state()["stock"]["SKU-001"] == -2
+    assert world.shopify_shows("SKU-001") == 0
+    assert world.open_events() == 0
+    assert world.conflicts() == []
+    assert world.drift()["differences"] == 0
+
+
+# 23
+def test_long_order_is_read_completely(world):
+    order = world.shopify.place_order({f"SKU-{n:03d}": 1 for n in range(1, 81)}, silent=True)
+
+    assert world.backfill("2026-11-01", "2026-11-30")["create"] == 1
+    world.settle()
+
+    assert len(world.erp_orders()[order]["lines"]) == 80
+    assert world.drift()["differences"] == 0
+
+
+# More about the check and the repair
+
+
+def test_check_skips_orders_that_are_waiting(world):
+    world.erp_down = True
+    world.shopify.place_orders(3)
+    world.settle()
+    world.erp_down = False
+
+    found = world.drift()
+
+    assert (found["orders_shopify"], found["orders_erp"], found["orders_waiting"]) == (3, 0, 3)
+    assert found["differences"] == 0
+
+
+def test_order_that_only_the_erp_has_is_reported_and_kept(world):
+    order = world.shopify.place_order({"SKU-001": 1})
+    world.settle()
+    world.shopify.db.execute("delete from orders")
+
+    found = world.drift()
+
+    assert [(item["entity"], item["kind"]) for item in found["items"]] == [(f"order:{order}", "extra_in_erp")]
+    assert drift.repair(world.conn, found["run_id"], "Nishant") == 0
+    world.settle()
+    assert list(world.erp_orders()) == [order]
+
+
+def test_difference_that_is_gone_on_the_second_look_is_not_reported(world, monkeypatch):
+    world.shopify.place_order({"SKU-001": 1})
+    monkeypatch.setattr(drift.time, "sleep", lambda seconds: world.settle())  # the webhook arrives in between
+
+    assert world.drift()["differences"] == 0
+    assert world.value("select count(*) from drift_items") == 0
+
+
+def test_check_notices_a_stock_change_whose_webhook_was_lost(world):
+    world.erp.set_stock("SKU-001", 450)
+    world.erp.db.execute("delete from outbox")
+
+    found = world.drift()
+    [item] = found["items"]
+    assert (item["entity"], item["shopify_value"], item["erp_value"]) == ("stock:SKU-001", "500", "450")
+
+    drift.repair(world.conn, found["run_id"], "Nishant")
+    world.settle()
+    assert world.shopify_shows("SKU-001") == 450
+
+
+def test_repair_of_an_order_the_erp_lost_and_the_shop_changed(world):
+    """The ERP's answer names only the SKUs it knows of. The hub still has units of the old one on its books."""
+    order = world.shopify.place_order({"SKU-001": 2})
+    world.settle()
+    world.http.delete(f"http://erp/_mock/orders/shopify:{order}")
+    world.shopify.edit_order(order, {"SKU-001": 0, "SKU-002": 1}, silent=True)
+
+    drift.repair(world.conn, world.drift()["run_id"], "Nishant")
+    world.settle()
+
+    assert world.erp_units(order) == {"SKU-002": 1}
+    assert world.open_events() == 0
+    world.assert_stock_is_equal()
+
+
+def test_repair_of_an_order_that_is_gone_by_now(world):
+    order = world.shopify.place_order({"SKU-001": 1}, silent=True)
+    found = world.drift()
+    world.shopify.db.execute("delete from orders")
+
+    drift.repair(world.conn, found["run_id"], "Nishant")
+    world.work()
+
+    assert ("skipped", "gone_in_shopify") in world.outcomes(f"order:{order}")
+    assert world.erp_orders() == {}
+
+
+def test_backfill_updates_orders_that_changed_unnoticed(world):
+    first, second = world.shopify.place_orders(2)
+    world.settle()
+    world.shopify.edit_order(second, {"SKU-080": 3}, silent=True)
+
+    assert world.backfill("2026-11-01", "2026-11-30") == {"create": 0, "update": 1, "unchanged": 1, "dry_run": False}
+    world.settle()
+
+    assert world.erp_units(second)["SKU-080"] == 3
+    world.assert_stock_is_equal()
+
+
+def test_backfill_leaves_orders_outside_its_range_alone(world):
+    world.shopify.place_orders(2, silent=True)
+
+    assert world.backfill("2026-11-03", "2026-11-30")["create"] == 0
+    assert world.backfill("2026-10-01", "2026-11-01")["create"] == 0
+    assert world.backfill("2026-10-01", "2026-11-02")["create"] == 2, "the last day counts"
 
 
 # The canonical order
@@ -522,6 +847,20 @@ def test_shopify_errors_are_found_in_a_200(world, monkeypatch):
         {"code": "IDEMPOTENCY_CONCURRENT_REQUEST", "field": None, "message": "busy"}]}}})
     with pytest.raises(errors.Retry):
         world.shopify_client.set_available(9001, 1, 500, "key")
+
+
+def test_long_read_waits_when_shopify_is_throttling(world, monkeypatch):
+    waits = []
+    monkeypatch.setattr("hub.clients.time.sleep", waits.append)
+    world.shopify.place_orders(3, silent=True)
+    world.http.post("http://shop/_mock/faults", json={"throttle": 2})
+
+    assert world.backfill("2026-11-01", "2026-11-30")["create"] == 3
+    assert waits == [1, 1]
+
+    world.http.post("http://shop/_mock/faults", json={"throttle": 99})
+    with pytest.raises(errors.Retry):
+        world.backfill("2026-11-01", "2026-11-30")
 
 
 def test_wrong_shopify_secret_parks_as_auth(world):

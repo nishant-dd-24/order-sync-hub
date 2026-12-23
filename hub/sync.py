@@ -74,13 +74,15 @@ def _order(conn, event, shopify, erp, settings) -> str:
                       erp_id = excluded.erp_id, units = excluded.units, synced_at = now()""",
             (event.order_id, version, content, erp_id, Jsonb(new)))
         for sku in skus:
+            # The answer leaves out a SKU that only the hub still had on this order, after a change in the ERP.
+            figure = stock.get(sku, {"available": 0, "seq": -1})
             conn.execute(
                 """update stock_state
                       set sold = sold + %(units)s, updated_at = now(),
                           erp_available = case when erp_seq < %(seq)s then %(available)s else erp_available end,
                           erp_seq = greatest(erp_seq, %(seq)s)
                     where sku = %(sku)s""",
-                {"sku": sku, "units": new.get(sku, 0) - old.get(sku, 0), **stock[sku]})
+                {"sku": sku, "units": new.get(sku, 0) - old.get(sku, 0), **figure})
         outcome = _finish(conn, event, "applied")
         for (sku,) in conn.execute(
                 "select sku from stock_view where sku = any(%s) and shopify_available <> expected order by sku", (skus,)):

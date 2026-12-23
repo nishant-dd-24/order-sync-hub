@@ -44,6 +44,8 @@ class Settings(BaseSettings):
     backoff_cap_seconds: float = 600
     lease_seconds: float = 60  # longer than three calls of 5 s to connect and 15 s to answer
     settle_seconds: float = 5
+    count_interval_seconds: float = 15
+    drift_recheck_seconds: float = 1
 
     @property
     def shopify_url(self) -> str:

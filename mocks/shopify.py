@@ -142,6 +142,10 @@ class Shopify(Mock):
             db.execute("update orders set cancelled_at = ?, updated_at = ? where id = ?", (now, now, number))
             self._changed(number, "orders/cancelled", moves, now, silent)
 
+    def units(self, number: int) -> dict[str, int]:
+        with self.lock:
+            return {line["sku"]: line["current_quantity"] for line in json.loads(self._order(number)["lines"])}
+
     def set_stock(self, sku: str, available: int, silent: bool = False) -> None:
         with self.change() as db:
             now = self._tick()
