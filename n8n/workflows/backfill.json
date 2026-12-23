@@ -1,0 +1,13 @@
+{
+  "id": "oshBackfill00001", "name": "backfill", "active": false,
+  "settings": {"executionOrder": "v1", "saveDataSuccessExecution": "all", "saveDataErrorExecution": "all"},
+  "nodes": [
+    {"id": "c1", "name": "Backfill form", "type": "n8n-nodes-base.formTrigger", "typeVersion": 2.8, "position": [0, 0], "webhookId": "osh-backfill", "parameters": {"formTitle": "Backfill orders", "formDescription": "Compares Shopify's orders of these days with what the ERP has, and sends over what is missing. Preview only counts.", "formFields": {"values": [{"fieldLabel": "From", "fieldType": "date", "requiredField": true}, {"fieldLabel": "To", "fieldType": "date", "requiredField": true}, {"fieldLabel": "Your name", "fieldType": "text", "requiredField": true}, {"fieldLabel": "Mode", "fieldType": "dropdown", "requiredField": true, "fieldOptions": {"values": [{"option": "Preview"}, {"option": "Apply"}]}}]}, "responseMode": "lastNode", "options": {"path": "backfill"}}},
+    {"id": "c2", "name": "Ask the hub", "type": "n8n-nodes-base.httpRequest", "typeVersion": 4.5, "position": [220, 0], "parameters": {"method": "POST", "url": "http://api:8000/api/backfill", "authentication": "genericCredentialType", "genericAuthType": "httpHeaderAuth", "options": {"timeout": 300000}, "sendBody": true, "specifyBody": "json", "jsonBody": "={{ JSON.stringify({ from: $json['From'], to: $json['To'], dry_run: $json['Mode'] !== 'Apply', approved_by: $json['Your name'] }) }}"}, "credentials": {"httpHeaderAuth": {"id": "oshHubToken00001", "name": "Hub token"}}, "onError": "continueRegularOutput"},
+    {"id": "c3", "name": "Show the counts", "type": "n8n-nodes-base.form", "typeVersion": 2.6, "position": [440, 0], "webhookId": "osh-c3", "parameters": {"operation": "completion", "respondWith": "text", "completionTitle": "={{ $json.create === undefined ? 'The hub did not accept this' : $json.dry_run ? 'Preview, nothing was sent' : 'Orders are on their way to the ERP' }}", "completionMessage": "={{ $json.create === undefined ? 'Check that From is not after To, and that the hub and Shopify are running. Then send the form again.' : $json.create + ' to create, ' + $json.update + ' to update, ' + $json.unchanged + ' unchanged' }}", "options": {}}}
+  ],
+  "connections": {
+    "Backfill form": {"main": [[{"node": "Ask the hub", "type": "main", "index": 0}]]},
+    "Ask the hub": {"main": [[{"node": "Show the counts", "type": "main", "index": 0}]]}
+  }
+}

@@ -28,3 +28,5 @@ py-modules = []
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = ["stack: needs the running containers"]
+addopts = "-m 'not stack'"

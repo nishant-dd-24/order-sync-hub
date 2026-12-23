@@ -951,7 +951,8 @@ def test_live_mode_refuses_demo_values():
     root = Path(__file__).parent.parent
     demo = Settings(_env_file=root / ".env.example")
     assert demo.sync_mode == "mock"
-    real = {"sync_mode": "live", "dashboard_password": "a", "hub_token": "b", "shopify_shop": "real.myshopify.com",
+    real = {"sync_mode": "live", "dashboard_password": "a", "hub_token": "b",
+            "n8n_encryption_key": "h", "shopify_shop": "real.myshopify.com",
             "shopify_client_id": "c", "shopify_client_secret": "d", "shopify_location_id": 7001, "erp_base_url": "https://erp.example",
             "erp_token": "e", "erp_webhook_secret": "f", "database_url": "postgresql://hub:g@db/hub"}
 

@@ -7,6 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # What .env.example holds. Live mode refuses to start with any of these.
 DEMO = {
     "hub_token": "dev-hub-token",
+    "n8n_encryption_key": "dev-n8n-encryption-key",
     "dashboard_password": "",
     "shopify_shop": "mock-shopify:8001",
     "shopify_client_id": "mock-client-id",
@@ -29,6 +30,7 @@ class Settings(BaseSettings):
     database_url: str
     hub_token: str
     dashboard_password: str = ""
+    n8n_encryption_key: str = ""  # not used by the hub, only checked
     orders_since: date
 
     shopify_shop: str

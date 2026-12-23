@@ -12,6 +12,25 @@ x-hub: &hub
     migrate:
       condition: service_completed_successfully
 
+x-n8n: &n8n
+  image: docker.n8n.io/n8nio/n8n:3.7.5
+  environment:
+    DB_TYPE: postgresdb
+    DB_POSTGRESDB_HOST: postgres
+    DB_POSTGRESDB_DATABASE: n8n
+    DB_POSTGRESDB_USER: hub
+    DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD}
+    N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+    N8N_WEBHOOK_URL: http://localhost:5678/
+    # Workflows can reach the hub and no other private address.
+    N8N_SSRF_PROTECTION_ENABLED: "true"
+    N8N_SSRF_ALLOWED_HOSTNAMES: api
+    N8N_DIAGNOSTICS_ENABLED: "false"
+    N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+    N8N_TEMPLATES_ENABLED: "false"
+    GENERIC_TIMEZONE: ${GENERIC_TIMEZONE}
+    HUB_TOKEN: ${HUB_TOKEN}
+
 x-healthcheck: &healthcheck
   interval: 2s
   timeout: 3s
@@ -86,6 +105,31 @@ services:
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/healthz')"]
+
+  n8n:
+    <<: *n8n
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5678:5678"
+    healthcheck:
+      <<: *healthcheck
+      # /healthz answers before the encryption key exists, and an import at that moment fails.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5678/healthz/readiness"]
+      retries: 60
+
+  # Loads the credential and the workflows, then ends. Not part of `up`: --wait would count that as a failure.
+  n8n-init:
+    <<: *n8n
+    profiles: ["init"]
+    entrypoint: ["sh", "/init.sh"]   # the image's own entrypoint would run "n8n sh /init.sh"
+    depends_on:
+      n8n:
+        condition: service_healthy
+    volumes:
+      - ./n8n/init.sh:/init.sh:ro
+      - ./n8n/workflows:/workflows:ro
 
 volumes:
   postgres-data:
