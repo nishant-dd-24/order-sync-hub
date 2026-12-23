@@ -126,8 +126,11 @@ def reap(conn, *, max_attempts) -> int:
     ).rowcount
 
 
-def replay(conn, by, reasons=None) -> int:
-    """Release dead events, all of them or those with one of these reasons. Return how many."""
+def replay(conn, by, reasons=None, alert_id=None) -> int:
+    """Release dead events, all of them or those with one of these reasons. Return how many.
+
+    Closes the alert that was answered, and any other once nothing is dead any more.
+    """
     with conn.transaction():
         released = conn.execute(
             """update events
@@ -139,5 +142,11 @@ def replay(conn, by, reasons=None) -> int:
         conn.execute(
             "insert into audit_log (actor, action, detail) values (%s, 'replay', %s)",
             (by, Jsonb({"events": released, "reasons": reasons})),
+        )
+        conn.execute(
+            """update alerts set status = 'closed', closed_at = now(), closed_by = %s
+                where status = 'open' and (id = %s or
+                      kind = 'dead_letters' and not exists (select 1 from events where status = 'dead'))""",
+            (by, alert_id),
         )
     return released

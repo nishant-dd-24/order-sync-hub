@@ -5,3 +5,4 @@ COPY pyproject.toml ./
 RUN pip install --no-cache-dir .
 COPY db ./db
 COPY hub ./hub
+COPY mocks ./mocks

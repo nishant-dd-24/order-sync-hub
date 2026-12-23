@@ -46,6 +46,11 @@ class Settings(BaseSettings):
     settle_seconds: float = 5
     count_interval_seconds: float = 15
     drift_recheck_seconds: float = 1
+    worker_threads: int = 4
+    n8n_alert_url: str = ""  # empty switches alerts off
+    alert_quiet_seconds: float = 3
+    slack_webhook_url: str = ""
+    payload_days: int = 30
 
     @property
     def shopify_url(self) -> str:

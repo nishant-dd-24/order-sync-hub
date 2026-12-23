@@ -14,6 +14,7 @@ import httpx
 from hub import errors, orders
 
 TIMEOUT = httpx.Timeout(15, connect=5)
+TOPICS = ("ORDERS_CREATE", "ORDERS_UPDATED", "ORDERS_CANCELLED", "INVENTORY_LEVELS_UPDATE")
 PATIENCE = 5  # how often a long read waits before it gives up
 GRAPHQL_PATH = "/admin/api/2026-10/graphql.json"
 
@@ -34,6 +35,9 @@ class Shopify:
         self._token = None
         self._renew_at = 0.0
         self._token_lock = Lock()
+
+    def ping(self) -> None:
+        self.count_orders(f"created_at:>='{self.settings.orders_since}T00:00:00Z'")
 
     def order(self, number: int) -> tuple[dict | None, int]:
         """The order as it is now, or None if it is gone, and the version of this read."""
@@ -98,6 +102,17 @@ class Shopify:
         for error in data["inventorySetQuantities"]["userErrors"]:
             raise errors.from_code(error["code"], error["message"])
         return version
+
+    def subscribe(self, url: str) -> list[str]:
+        """Create the webhook subscriptions that are missing for this address. Return their topics."""
+        data, _ = self._ask("Subscriptions")
+        present = {node["topic"] for node in data["webhookSubscriptions"]["nodes"] if node["uri"] == url}
+        missing = [topic for topic in TOPICS if topic not in present]
+        for topic in missing:
+            data, _ = self._ask("Subscribe", topic=topic, sub={"uri": url})
+            for error in data["webhookSubscriptionCreate"]["userErrors"]:
+                raise errors.Park("validation", f"{topic}: {error['message']}")
+        return missing
 
     def _ask_patiently(self, name: str, **variables) -> tuple[dict, int]:
         """For long reads. No event stands behind them that could be tried again later."""

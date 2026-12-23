@@ -50,7 +50,7 @@ class World:
             "orders_since": "2026-11-01", "shopify_shop": "shop", "shopify_client_id": "app",
             "shopify_client_secret": "shop-secret", "shopify_location_id": 1, "erp_base_url": "http://erp",
             "erp_token": "erp-token", "erp_webhook_secret": "erp-secret",
-            "drift_recheck_seconds": 0} | settings, _env_file=None)
+            "drift_recheck_seconds": 0, "n8n_alert_url": "http://n8n:5678/webhook/dead-letters"} | settings, _env_file=None)
         self.shopify = Shopify(":memory:", "http://hub", client_id="app", client_secret="shop-secret")
         self.erp = Erp(":memory:", "http://hub", token="erp-token", webhook_secret="erp-secret")
         self.erp_down = False

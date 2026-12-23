@@ -91,6 +91,8 @@ def bootstrap(conn, shopify, erp, settings, *, apply: bool) -> dict:
             for (sku,) in conn.execute("select sku from stock_view where explained <> expected order by sku"):
                 queue.enqueue(conn, source="repair", topic="stock.check", entity=f"stock:{sku}", version=0,
                               payload={}, delivery_id=f"bootstrap:{run}:{sku}")
+            conn.execute("insert into audit_log (actor, action, detail) values ('command line', 'bootstrap', %s)",
+                         (Jsonb(counts),))
     return {**stock.report(), **counts, "applied": apply}
 
 

@@ -1,5 +1,22 @@
 name: order-sync-hub
 
+# No restart policies, so nothing starts with the machine. Every port is bound to 127.0.0.1.
+
+x-hub: &hub
+  build: .
+  image: order-sync-hub
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql://hub:${POSTGRES_PASSWORD}@postgres:5432/hub
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+x-healthcheck: &healthcheck
+  interval: 2s
+  timeout: 3s
+  retries: 30
+
 services:
   postgres:
     image: postgres:18.7-alpine
@@ -13,21 +30,64 @@ services:
       - postgres-data:/var/lib/postgresql   # not .../data: version 18 moved its data directory
       - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
+      <<: *healthcheck
       # Over TCP. While the init scripts run, the server listens on its socket only.
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "hub", "-d", "hub"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
 
   migrate:
-    build: .
-    image: order-sync-hub
+    <<: *hub
     command: ["python", "-m", "hub", "migrate"]
-    environment:
-      DATABASE_URL: postgresql://hub:${POSTGRES_PASSWORD}@postgres:5432/hub
     depends_on:
       postgres:
         condition: service_healthy
 
+  api:
+    <<: *hub
+    command: ["python", "-m", "hub", "api"]
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+
+  worker:
+    <<: *hub
+    command: ["python", "-m", "hub", "worker"]
+
+  # The mocks keep their state on a volume. Stopping one ends its process.
+  mock-shopify:
+    <<: *hub
+    # The mock sends its own clock in the Date header. uvicorn must not add a second one.
+    command: ["uvicorn", "--factory", "mocks.shopify:create_app", "--host", "0.0.0.0", "--port", "8001",
+              "--no-date-header", "--no-access-log"]
+    environment:
+      STATE_FILE: /state/shopify.db
+      HUB_URL: http://api:8000
+    depends_on: {}
+    ports:
+      - "127.0.0.1:8001:8001"
+    volumes:
+      - shopify-state:/state
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/healthz')"]
+
+  mock-erp:
+    <<: *hub
+    command: ["uvicorn", "--factory", "mocks.erp:create_app", "--host", "0.0.0.0", "--port", "8002", "--no-access-log"]
+    environment:
+      STATE_FILE: /state/erp.db
+      HUB_URL: http://api:8000
+    depends_on: {}
+    ports:
+      - "127.0.0.1:8002:8002"
+    volumes:
+      - erp-state:/state
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8002/healthz')"]
+
 volumes:
   postgres-data:
+  shopify-state:
+  erp-state:

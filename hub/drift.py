@@ -85,7 +85,7 @@ def _text(value) -> str | None:
     return value if value is None or isinstance(value, str) else json.dumps(value)
 
 
-def repair(conn, run_id: int, by: str) -> int:
+def repair(conn, run_id: int, by: str, alert_id: int | None = None) -> int:
     """Queue one repair for every record that differs. Return how many.
 
     Orders that only the ERP has are left alone. A second approval finds nothing left to queue.
@@ -104,4 +104,6 @@ def repair(conn, run_id: int, by: str) -> int:
                           payload=order or {}, delivery_id=f"repair:{run_id}:{entity}")
         conn.execute("insert into audit_log (actor, action, detail) values (%s, 'repair', %s)",
                      (by, Jsonb({"run_id": run_id, "records": len(records)})))
+        conn.execute("""update alerts set status = 'closed', closed_at = now(), closed_by = %s
+                         where id = %s and status = 'open'""", (by, alert_id))
     return len(records)

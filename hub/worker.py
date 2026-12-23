@@ -3,11 +3,40 @@
 import json
 import logging
 import time
+from threading import Event, Thread
 
-from hub import queue, sync
+import httpx
+import psycopg
+
+from hub import clients, housekeeping, queue, sync
 from hub.errors import Park, Retry, Settle
 
 log = logging.getLogger("hub.worker")
+
+
+def run(settings, stop: Event, http: httpx.Client | None = None) -> None:
+    """The worker process: some threads that handle events, one that keeps house. Ends when told to stop."""
+    http = http or httpx.Client()
+    shopify, erp = clients.Shopify(settings, http), clients.Erp(settings, http)
+    threads = [Thread(target=_work, args=(settings, shopify, erp, stop)) for _ in range(settings.worker_threads)]
+    threads.append(Thread(target=housekeeping.run, args=(settings, shopify, erp, http, stop)))
+    for thread in threads:
+        thread.start()
+    stop.wait()
+    for thread in threads:
+        thread.join()
+
+
+def _work(settings, shopify, erp, stop: Event) -> None:
+    while not stop.is_set():
+        try:
+            with psycopg.connect(settings.database_url, autocommit=True) as conn:
+                while not stop.is_set():
+                    if not step(conn, shopify, erp, settings):
+                        stop.wait(0.2)
+        except Exception as error:  # Most likely the database went away. The event's lease covers it.
+            log.warning("A worker thread starts over: %s", type(error).__name__)
+            stop.wait(1)
 
 
 def step(conn, shopify, erp, settings) -> bool:
@@ -38,6 +67,7 @@ def _run(conn, event, shopify, erp, settings) -> str:
         queue.park(conn, event, error.reason, str(error))
         return f"dead/{error.reason}"
     except Retry as error:
+        housekeeping.mark_down(conn, error)
         return _retry(conn, event, settings, error.reason, str(error), error.wait)
     except Exception as error:
         log.exception("Event %s failed", event.id)
