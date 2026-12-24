@@ -8,6 +8,7 @@ import base64
 import hmac
 import json
 import math
+import re
 import time
 from decimal import Decimal
 from threading import Lock
@@ -23,7 +24,7 @@ NO_EMAIL = "Shopify customer without email"
 OUTLIVES = 120  # seconds that Odoo may go on with a request after the hub has given up: its limit_time_real
 PAGE = 200
 ORDER = {
-    "name": {}, "client_order_ref": {}, "state": {}, "amount_total": {},
+    "name": {}, "client_order_ref": {}, "origin": {}, "state": {}, "amount_total": {},
     "currency_id": {"fields": {"name": {}}}, "partner_id": {"fields": {"email": {}}},
     "order_line": {"fields": {"product_id": {"fields": {"default_code": {}}}, "product_uom_qty": {}, "price_unit": {}}},
 }
@@ -53,7 +54,9 @@ class Odoo:
         ends = time.monotonic() + self.settings.lease_seconds / 2
         found = self._find(external_id, ends)
         before = found["order_line"] if found else []
-        values = {"client_order_ref": external_id, "origin": order["name"], "date_order": _moment(order["created_at"]),
+        # Odoo's order date stays the day of the confirmation. Deliveries hang on it: with another date, fewer
+        # units on a line would become a return, and the units would stay claimed.
+        values = {"client_order_ref": external_id, "origin": f"{order['name']} ({order['created_at'][:10]})",
                   "order_line": self._lines(order, before, ends)}
         if not found or _email(found) != order["email"]:
             values["partner_id"] = self._customer(order["email"], ends)
@@ -74,8 +77,6 @@ class Odoo:
             self._change("sale.order", "action_cancel", ends, ids=ids)
         elif not order["cancelled"] and now["state"] != "sale":
             self._change("sale.order", "action_confirm", ends, ids=ids)
-            # Confirming sets the order date to now.
-            self._change("sale.order", "write", ends, ids=ids, vals={"date_order": values["date_order"]})
 
         skus = {line["sku"] for line in order["lines"]} | {_sku(line) for line in before}
         stock = self._stock([["default_code", "in", sorted(skus - {None})]], ends)
@@ -86,10 +87,10 @@ class Odoo:
         found, last = {}, 0
         while True:
             page = self._call("sale.order", "web_search_read", specification=ORDER, limit=PAGE, order="id", domain=[
-                ["client_order_ref", "=like", "shopify:%"], ["date_order", ">=", _moment(created_from)],
-                ["id", ">", last]])["records"]
+                ["client_order_ref", "=like", "shopify:%"], ["id", ">", last]])["records"]
             for record in page:
-                found.setdefault(record["client_order_ref"], []).append(record)
+                if _created(record) >= created_from[:10]:
+                    found.setdefault(record["client_order_ref"], []).append(record)
             if len(page) < PAGE:
                 break
             last = page[-1]["id"]
@@ -234,7 +235,7 @@ def _fail(answer: httpx.Response) -> None:
     except (ValueError, KeyError, TypeError):
         name = message = ""
     if answer.status_code == 409 or name.startswith("psycopg2.") or name.endswith(".ConcurrencyError"):
-        raise errors.Retry("erp_unavailable", f"Odoo was busy: {name}")
+        raise errors.Retry("rate_limited", f"Odoo was busy: {name}")  # It does answer, so it is not down.
     if answer.status_code == 422 or (answer.status_code == 500 and name):
         raise errors.Park("validation", f"Odoo: {message}")  # Asking again gives the same answer.
     if answer.status_code >= 500:
@@ -277,6 +278,7 @@ def _whole(quantity: float) -> int | float:
     return int(quantity) if quantity == int(quantity) else quantity
 
 
-def _moment(text: str) -> str:
-    """Odoo's way to write a time in UTC."""
-    return text.replace("T", " ").removesuffix("Z")
+def _created(record: dict) -> str:
+    """The day the order was placed in Shopify. An order counts if a person has changed that text."""
+    day = re.search(r"\((\d{4}-\d\d-\d\d)\)$", record["origin"] or "")
+    return day[1] if day else "9999"

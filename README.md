@@ -66,15 +66,16 @@ If both sides change the same record, the owner's value wins and the other value
 
 With `SYNC_MODE=live` the hub talks to Odoo's JSON-2 API through [hub/odoo.py](hub/odoo.py). In Odoo:
 
-1. Install Sales and Inventory. Put each SKU into the product's internal reference and switch on *Track Inventory*.
+1. Install Sales, Inventory and Automation Rules. Put each SKU into the product's internal reference and switch on *Track Inventory*.
 2. Create a service product with the internal reference `SHOPIFY-EXTRAS`. Shipping, discounts and tax of an order arrive as one line with it.
-3. Create a user for the hub that may read and write sales orders, contacts and stock. Its API key is `ERP_TOKEN`.
-4. Add two automation rules, one for the model *Quants* and one for *Stock Move*, both on create and edit. The action is *Send Webhook Notification* with the field *Product* and the URL `https://hub:<ERP_WEBHOOK_SECRET>@<your hub>/webhooks/erp`. Use only letters and digits in the secret. Odoo does not sign webhooks and writes this URL into its own log, so use the secret for nothing else.
+3. Create a user for the hub in the groups *Sales / User: All Documents*, *Inventory / User* and *Contact / Creation*. Its API key is `ERP_TOKEN`.
+4. Add two automation rules on create and edit: one for the model *Quants*, when *Quantity* changes, and one for *Stock Move*, when *Demand* or *Status* changes. The action is *Send Webhook Notification* with the field *Product* and the URL `https://hub:<ERP_WEBHOOK_SECRET>@<your hub>/webhooks/erp`. Use only letters and digits in the secret. Odoo does not sign webhooks and writes this URL into its own log, so use the secret for nothing else.
 
 What to know before you use it:
 
 - An order carries the customer's email, the lines and the total. Names and addresses are not transferred.
 - Odoo adds no tax of its own to these orders. Settle with your accountant how `SHOPIFY-EXTRAS` is booked.
+- The order date in Odoo is the day the order was confirmed there. Shopify's date is in *Source Document*, after the order's name.
 - Available is what is on hand in all warehouses of the user's company, less what confirmed orders have claimed.
 - The orders have to be in the currency that Odoo uses for them. Others are parked before they take stock.
 - If Odoo does not answer while it creates or changes an order, the hub leaves that order alone for two minutes. Odoo may still finish the request, and a second try too early would create the order twice.
@@ -103,7 +104,7 @@ Report failures with `errors.check`, so that the hub knows whether to try again 
 5. Run `python -m hub bootstrap` and read the plan. Then run it with `--apply`.
 6. Run `python -m hub subscribe --url https://…/webhooks/shopify`, and repeat it every night. Shopify removes subscriptions whose deliveries keep failing.
 
-This version has been tested against mocks that follow Shopify's documented rules and Odoo's source code. It has not run against a real shop or a real Odoo yet.
+The Odoo adapter has been tested against a real Odoo 20.0 Community. Shopify has only been tested as a mock that follows its documented rules. The hub has not run against a real shop yet.
 
 ## Commands
 

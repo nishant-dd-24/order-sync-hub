@@ -93,8 +93,8 @@ def test_an_order_becomes_a_confirmed_sale_order(world):
     world.settle()
 
     [order] = world.erp.found(f"shopify:{number}")
-    assert (order["state"], order["origin"], order["email"]) == ("sale", f"#{number}", f"buyer{number}@example.com")
-    assert order["date_order"].startswith("2026-11-0"), "confirming had set it to now"
+    assert (order["state"], order["origin"], order["email"]) == (
+        "sale", f"#{number} (2026-11-02)", f"buyer{number}@example.com")
     assert world.erp_units(number) == {"SKU-001": 2, "SKU-002": 1}
     assert world.value("select erp_id from order_state") == f"S{order['id']:05}"
     assert world.erp.state()["stock"]["SKU-001"] == 498
@@ -114,6 +114,16 @@ def test_a_changed_order_keeps_its_lines(client):
 
     put(client, an_order(("SKU-002", 4, "5.5")))
     assert client[1].found()[0]["lines"] == [("SKU-001", 0, 10), ("SKU-002", 4, 5.5), ("SKU-003", 0, 7)]
+
+
+def test_the_order_date_belongs_to_odoo(client):
+    """A real Odoo 20 turned fewer units into a return after the hub had written Shopify's date there."""
+    put(client, an_order(("SKU-001", 5, "10")))
+    assert client[1].found()[0]["date_order"] == client[1].found()[0]["deadline"]
+    _, stock = put(client, an_order(("SKU-001", 1, "10")))
+    assert stock["SKU-001"]["available"] == 499
+    _, stock = put(client, an_order(("SKU-001", 4, "10")))
+    assert stock["SKU-001"]["available"] == 496
 
 
 def test_the_same_sku_on_two_lines(client):
@@ -153,7 +163,7 @@ def test_repair_brings_back_an_order_cancelled_in_odoo(world):
     world.settle()
 
     [order] = world.erp.found()
-    assert order["state"] == "sale" and order["date_order"].startswith("2026-11-0")
+    assert order["state"] == "sale"
     assert world.drift()["items"] == []
     world.assert_stock_is_equal()
 
@@ -290,7 +300,7 @@ def test_two_orders_of_a_new_customer_at_once(client):
 
 # Interrupted halfway
 
-CALLS = 9  # of a new order: look, products, customer, create it, create, read, confirm, date, stock
+CALLS = 8  # of a new order: look, products, customer, create it, create, read, confirm, stock
 
 
 def test_how_many_calls_an_order_takes(client):
@@ -462,12 +472,12 @@ def test_a_long_list_of_products_and_orders(client):
 
 
 def test_only_this_shops_orders_since_the_date_are_read(client):
-    for reference, moment in [("shopify:1", "2026-10-31 23:59:59"), ("shopify:2", "2026-11-01 00:00:00"),
-                              ("PO-77", "2026-11-05 00:00:00"), (None, "2026-11-05 00:00:00")]:
-        client[1].db.execute("""insert into orders (client_order_ref, state, date_order, partner_id, currency)
-                                values (?, 'sale', ?, 1, 'USD')""", (reference, moment))
+    for reference, origin in [("shopify:1", "#1 (2026-10-31)"), ("shopify:2", "#2 (2026-11-01)"), ("PO-77", "PO-77 (2026-11-05)"),
+                              (None, None), ("shopify:3", "Somebody wrote here"), ("shopify:4", None)]:
+        client[1].db.execute("""insert into orders (client_order_ref, origin, state, date_order, partner_id, currency)
+                                values (?, ?, 'sale', '2026-12-24 00:00:00', 1, 'USD')""", (reference, origin))
     client[1].db.execute("insert into partners (name) values ('x')")
-    assert list(read_back(client)) == ["shopify:2"]
+    assert list(read_back(client)) == ["shopify:2", "shopify:3", "shopify:4"]
 
 
 # Webhooks
@@ -546,10 +556,10 @@ def answering(status: int, **content):
     (401, "werkzeug.exceptions.Unauthorized", errors.Park, "auth"),
     (403, "odoo.exceptions.AccessError", errors.Park, "auth"),
     (404, "odoo.exceptions.MissingError", errors.Park, "validation"),
-    (409, "odoo.exceptions.LockError", errors.Retry, "erp_unavailable"),
+    (409, "odoo.exceptions.LockError", errors.Retry, "rate_limited"),
     (422, "odoo.exceptions.ValidationError", errors.Park, "validation"),
-    (500, "psycopg2.errors.SerializationFailure", errors.Retry, "erp_unavailable"),
-    (500, "odoo.exceptions.ConcurrencyError", errors.Retry, "erp_unavailable"),
+    (500, "psycopg2.errors.SerializationFailure", errors.Retry, "rate_limited"),
+    (500, "odoo.exceptions.ConcurrencyError", errors.Retry, "rate_limited"),
     (500, "builtins.ValueError", errors.Park, "validation"),
 ])
 def test_what_an_error_means(status, name, kind, reason):
@@ -563,6 +573,20 @@ def test_what_an_error_means(status, name, kind, reason):
 def test_an_answer_that_is_not_from_odoo(status, kind):
     with pytest.raises(kind):
         answering(status, text="<html>").ping()
+
+
+def test_a_busy_odoo_is_not_down(world):
+    """Orders for the same SKU at once make Odoo give up on some of them."""
+    world.shopify.place_order({"SKU-001": 1})
+    world.deliver()
+    busy = httpx.Response(500, json={"name": "psycopg2.errors.SerializationFailure", "message": "could not serialize access"})
+    world.around_erp = lambda request, call: busy
+    world.step()
+    world.around_erp = None
+    assert world.outcomes("order:%") == [("pending", "rate_limited")]
+    assert world.query("select * from endpoints where not ok") == []
+    world.settle()
+    assert world.erp.found()[0]["state"] == "sale"
 
 
 def test_a_long_message_is_cut():

@@ -1,6 +1,8 @@
 """An Odoo 20 in memory, as far as the hub uses it. Its rules follow Odoo's source, branch 20.0.
 
-Every call is one transaction. A confirmed order keeps its lines. Confirming sets the order date to now.
+Every call is one transaction. A confirmed order keeps its lines. Confirming sets the order date to now, and
+the deadline of its delivery follows from that date. Fewer units on a line only make the delivery smaller while
+both deadlines are the same. Otherwise Odoo plans a return, and the units stay claimed. (Seen in Odoo 20.0.)
 Webhooks carry no signature and are sent once, after the change is stored.
 """
 
@@ -34,11 +36,12 @@ class FakeOdoo(Mock):
                                   is_storable integer not null default 1, on_hand real not null default 0)""",
         "create table partners (id integer primary key, name text not null, email text)",
         """create table orders (id integer primary key, client_order_ref text, origin text, state text not null,
-                                locked integer not null default 0, date_order text not null,
+                                locked integer not null default 0, date_order text not null, deadline text,
                                 partner_id integer not null, currency text not null)""",
         """create table lines (id integer primary key, order_id integer not null, product_id integer,
                                product_uom_qty real not null, price_unit real not null, tax real not null,
-                               discount real not null, delivered real not null default 0)""",
+                               discount real not null, claimed real not null default 0,
+                               delivered real not null default 0)""",
     ]
 
     def __init__(self, key: str = "erp-token", webhook_secret: str = "erp-secret"):
@@ -86,19 +89,20 @@ class FakeOdoo(Mock):
     def add_line(self, reference: str, sku: str | None, quantity: float, price: float = 0) -> None:
         """Without a SKU it is a note."""
         with self.change() as db:
-            db.execute("insert into lines (order_id, product_id, product_uom_qty, price_unit, tax, discount) values (?, ?, ?, ?, 0, 0)",
-                       (self._order(reference)["id"], sku and self._product(sku)["id"], quantity, price))
+            db.execute("""insert into lines (order_id, product_id, product_uom_qty, price_unit, claimed, tax, discount)
+                          values (?, ?, ?, ?, ?, 0, 0)""",
+                       (self._order(reference)["id"], sku and self._product(sku)["id"], quantity, price, quantity))
 
     def copy_order(self, reference: str) -> int:
         """What must never happen by itself: a second order with the same reference."""
         with self.change() as db:
             order = self._order(reference)
             new = db.execute(
-                """insert into orders (client_order_ref, origin, state, date_order, partner_id, currency)
-                   select client_order_ref, origin, state, date_order, partner_id, currency from orders where id = ?""",
+                """insert into orders (client_order_ref, origin, state, date_order, deadline, partner_id, currency)
+                   select client_order_ref, origin, state, date_order, deadline, partner_id, currency from orders where id = ?""",
                 (order["id"],)).lastrowid
-            db.execute("""insert into lines (order_id, product_id, product_uom_qty, price_unit, tax, discount)
-                          select ?, product_id, product_uom_qty, price_unit, tax, discount from lines where order_id = ?""",
+            db.execute("""insert into lines (order_id, product_id, product_uom_qty, price_unit, claimed, tax, discount)
+                          select ?, product_id, product_uom_qty, price_unit, claimed, tax, discount from lines where order_id = ?""",
                        (new, order["id"]))
             return new
 
@@ -137,7 +141,7 @@ class FakeOdoo(Mock):
 
     def _outgoing(self, product: int) -> float:
         return self.db.execute(
-            """select coalesce(sum(product_uom_qty - delivered), 0) from lines l join orders o on o.id = l.order_id
+            """select coalesce(sum(claimed - delivered), 0) from lines l join orders o on o.id = l.order_id
                 where l.product_id = ? and o.state = 'sale'""", (product,)).fetchone()[0]
 
     def _total(self, order: int) -> Decimal:
@@ -216,7 +220,7 @@ class FakeOdoo(Mock):
         order = dict(self.db.execute("select * from orders where id = ?", (number,)).fetchone())
         partner = self.db.execute("select * from partners where id = ?", (order["partner_id"],)).fetchone()
         full = {
-            "name": f"S{number:05}", "client_order_ref": order["client_order_ref"] or False, "state": order["state"],
+            "name": f"S{number:05}", "origin": order["origin"] or False, "client_order_ref": order["client_order_ref"] or False, "state": order["state"],
             "date_order": order["date_order"], "amount_total": float(self._total(number)), "locked": bool(order["locked"]),
             "currency_id": {"id": 1, "name": order["currency"]},
             "partner_id": {"id": partner["id"], "email": partner["email"] or False},
@@ -273,7 +277,12 @@ class FakeOdoo(Mock):
                 self.db.execute("update lines set product_uom_qty = ?, price_unit = ? where id = ?",
                                 (values["product_uom_qty"], values["price_unit"], line_id))
             if order["state"] == "sale":
+                self._claim(line_id, same_deadline=order["date_order"] == order["deadline"])
                 self._moved(line_id)
+
+    def _claim(self, line: int, same_deadline: bool) -> None:
+        self.db.execute("update lines set claimed = product_uom_qty where id = ? and (product_uom_qty > claimed or ?)",
+                        (line, same_deadline))
 
     def _moved(self, line: int) -> None:
         product = self.db.execute("""select p.id from lines l join products p on p.id = l.product_id
@@ -295,7 +304,10 @@ class FakeOdoo(Mock):
     def _sale_order__action_confirm(self, ids):
         if self._states(ids) - {"draft", "sent"}:
             raise user_error("Some orders are not in a state requiring confirmation.")
-        self._set_state(ids, "sale", date_order=now(), locked=self.auto_lock)
+        moment = now()
+        for number in ids:
+            self.db.execute("update lines set claimed = product_uom_qty where order_id = ?", (number,))
+        self._set_state(ids, "sale", date_order=moment, deadline=moment, locked=self.auto_lock)
         return True
 
     def _sale_order__action_cancel(self, ids):
