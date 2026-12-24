@@ -196,4 +196,4 @@ class World:
     def assert_stock_is_equal(self) -> None:
         shop, erp = self.shopify.state()["stock"], self.erp.state()["stock"]
         assert {sku: units for sku, units in shop.items() if units != max(erp[sku], 0)} == {}
-        assert self.query("select * from stock_view where greatest(explained, 0) <> expected") == []
+        assert self.query("select * from stock_view where explained <> expected") == []

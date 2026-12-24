@@ -85,7 +85,9 @@ def _order(conn, event, shopify, erp, settings) -> str:
                 {"sku": sku, "units": new.get(sku, 0) - old.get(sku, 0), **figure})
         outcome = _finish(conn, event, "applied")
         for (sku,) in conn.execute(
-                "select sku from stock_view where sku = any(%s) and shopify_available <> expected order by sku", (skus,)):
+                """select sku from stock_view
+                    where sku = any(%s) and (shopify_available <> expected or explained <> expected) order by sku""",
+                (skus,)):
             queue.enqueue(conn, source="repair", topic="stock.check", entity=f"stock:{sku}", version=0, payload={},
                           delivery_id=f"check:{event.id}:{event.claim_no}:{sku}")
     return outcome
@@ -99,6 +101,8 @@ def _stock(conn, event, shopify) -> str:
 
     expected:  what Shopify should show.
     explained: what it does show if only known orders have changed it since the hub last looked.
+
+    The two differ after a sale below zero, and again when its units come back.
     """
     sku = event.entity.removeprefix("stock:")
     stock = _view(conn, sku)
@@ -125,7 +129,7 @@ def _stock_from_erp(conn, event, shopify, sku: str) -> str:
     if not stored:
         return _finish(conn, event, "skipped", "stale")
     stock = _view(conn, sku)
-    if max(stock.explained, 0) == stock.expected:
+    if stock.explained == stock.expected:
         return _finish(conn, event, "skipped", "echo")  # An order this hub wrote caused the change.
     return _push(conn, event, shopify, sku)
 
@@ -134,11 +138,11 @@ def _stock_from_shopify(conn, event, shopify, sku: str, stock) -> str:
     available = event.payload["available"]
     if event.version <= stock.shopify_version:
         return _finish(conn, event, "skipped", "stale")
-    if available == stock.explained:
+    if available == stock.explained == stock.expected:
         with conn.transaction():
             _record(conn, sku, available, stock.known_sold, event.version)
             return _finish(conn, event, "skipped", "echo" if available == stock.shopify_available else "in_sync")
-    if not event.settled:
+    if available != stock.explained and not event.settled:
         raise Settle("The order that explains this figure may still be on its way")
     return _push(conn, event, shopify, sku)
 
@@ -152,14 +156,15 @@ def _push(conn, event, shopify, sku: str) -> str:
         with conn.transaction():
             _record(conn, sku, available, stock.known_sold, version)
             return _finish(conn, event, "skipped", "in_sync")
-    if available != stock.explained and not event.settled:
+    explained = available == stock.explained
+    if not explained and not event.settled:
         raise Settle("Shopify's figure has moved and the hub does not know why")
 
     key = uuid5(NAMESPACE_URL, f"{event.id}:{event.claim_no}:{available}:{stock.expected}")
     version = shopify.set_available(item, stock.expected, change_from=available, key=str(key))
     with conn.transaction():
         _record(conn, sku, stock.expected, stock.known_sold, version)
-        if event.source != "shopify":
+        if explained or event.source != "shopify":
             return _finish(conn, event, "applied")
         # Somebody edited stock in the wrong system.
         conn.execute(

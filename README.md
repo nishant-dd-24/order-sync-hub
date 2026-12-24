@@ -58,6 +58,7 @@ If both sides change the same record, the owner's value wins and the other value
 | Shopify asks to slow down, or the token expires | Waits as long as asked, or signs in again |
 | One order has a SKU the ERP does not know | Parks that order with the reason. All others go on |
 | Somebody edits stock in Shopify | Restores the ERP's figure and logs both values |
+| Shopify sells more than there is | Sets Shopify back to 0. The ERP keeps the figure below zero, so units that come back fill the gap first |
 | Somebody changes or deletes an order in the ERP | The nightly check reports it and repairs it after approval |
 | n8n is down | Orders and stock go on. The alert is sent once n8n is back |
 | The hub or its database is down | Shopify and the ERP get no 2xx answer and send their webhooks again. Orders they give up on show up in the count |

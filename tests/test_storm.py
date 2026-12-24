@@ -18,19 +18,24 @@ def seeds():
     return range(int(first), int(last or first) + 1)
 
 
+@pytest.mark.parametrize("stock, most", [(500, 600), (3, 6)], ids=["enough stock", "too little stock"])
 @pytest.mark.parametrize("seed", seeds())
-def test_storm(seed):
+def test_storm(seed, stock, most):
     with fresh_schema() as url:
         # The conflict log is exact only while webhooks arrive faster than the settle time.
         world = World(url, settle_seconds=6)
         try:
+            for sku in SKUS[:30]:
+                world.erp.set_stock(sku, stock)
+                world.shopify.set_stock(sku, stock)
+            world.settle()
             world.pair()
-            storm(world, Random(seed))
+            storm(world, Random(seed), most)
         finally:
             world.close()
 
 
-def storm(world, chance):
+def storm(world, chance, most=600):
     orders, edited, sent, steps = [], set(), [], iter(range(STEPS))
 
     def deliver(webhooks):
@@ -53,11 +58,11 @@ def storm(world, chance):
                 world.shopify.edit_order(order, {sku: chance.randint(0, 5)})
             deliver(reversed(world.webhooks("orders/")))
         elif dice < 0.87:
-            world.erp.set_stock(chance.choice(SKUS[:30]), chance.randint(0, 600))
+            world.erp.set_stock(chance.choice(SKUS[:30]), chance.randint(0, most))
         elif dice < 0.93:
             sku = chance.choice(SKUS[:30])
             edited.add(sku)
-            world.shopify.set_stock(sku, chance.randint(0, 600))
+            world.shopify.set_stock(sku, chance.randint(0, most))
         else:
             world.erp_down = not world.erp_down
         deliver(world.shopify.waiting())

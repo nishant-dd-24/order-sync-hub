@@ -619,7 +619,7 @@ def test_sync_mode_chooses_the_erp(world, mode, kind):
 # Everything at once
 
 
-@pytest.mark.parametrize("seed", [1, 2, 3])
+@pytest.mark.parametrize("seed", [1, 2, 3, 18])
 def test_storm_with_odoo(seed):
     with fresh_schema() as url:
         world = OdooWorld(url, settle_seconds=6)

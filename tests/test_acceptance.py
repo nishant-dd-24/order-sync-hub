@@ -335,6 +335,109 @@ def test_sale_in_flight_is_not_put_back_on_sale(world):
     assert world.conflicts() == []
 
 
+def oversell(world, start):
+    """Shopify sells five units of a SKU that has fewer. The ERP keeps the figure below zero, Shopify has to show 0."""
+    world.erp.set_stock("SKU-001", start)
+    world.settle()
+    order = world.shopify.place_order({"SKU-001": 5})
+    assert world.shopify_shows("SKU-001") == start - 5
+    return order
+
+
+@pytest.mark.parametrize("start", [0, 2])
+@pytest.mark.parametrize("first", ["orders/", "inventory_levels/"])
+def test_sale_below_zero_goes_back_to_zero(world, first, start):
+    oversell(world, start)
+    world.send(world.webhooks(first))
+    world.work()
+    world.settle()
+
+    assert (world.shopify_shows("SKU-001"), world.erp.state()["stock"]["SKU-001"]) == (0, start - 5)
+    assert world.drift()["differences"] == 0
+    assert world.conflicts() == [], "a sale is not an edit in the wrong system"
+
+    world.erp.set_stock("SKU-001", 7)
+    world.settle()
+    assert world.shopify_shows("SKU-001") == 7
+    world.assert_stock_is_equal()
+
+
+@pytest.mark.parametrize("start", [0, 2])
+def test_sale_below_zero_goes_back_to_zero_without_the_stock_webhook(world, start):
+    oversell(world, start)
+    world.send(world.webhooks("orders/"))
+    world.work()
+
+    assert world.shopify_shows("SKU-001") == 0
+
+
+@pytest.mark.parametrize("erp_down", [False, True])
+@pytest.mark.parametrize("start, units, left", [(2, 0, 2), (2, 1, 1), (0, 0, 0), (0, 1, 0)])
+def test_units_given_back_after_a_sale_below_zero_are_not_all_on_sale(world, start, units, left, erp_down):
+    """Shopify adds the units to the 0 the hub wrote, so it shows more than the ERP has."""
+    order = oversell(world, start)
+    world.settle()
+    world.erp_down = erp_down
+
+    world.shopify.edit_order(order, {"SKU-001": units})
+    assert world.shopify_shows("SKU-001") == 5 - units
+    world.shopify.deliver(world.http)
+    world.work()
+
+    assert world.shopify_shows("SKU-001") == left, "without waiting for the ERP or its webhook"
+    world.erp_down = False
+    queue.replay(world.conn, "Nishant")
+    world.settle()
+    assert world.shopify_shows("SKU-001") == left
+    assert world.conflicts() == []
+    world.assert_stock_is_equal()
+
+
+def test_erp_change_corrects_a_figure_below_zero(world):
+    """The order is parked and its stock webhook was lost, so only the ERP's webhook is left to notice."""
+    world.erp.set_stock("SKU-001", 0)
+    world.settle()
+    world.shopify.place_order({"SKU-001": 5, "NEW-1": 1})
+    world.send(world.webhooks("orders/"))
+    world.erp.set_stock("SKU-001", 1)
+    world.erp.deliver(world.http)
+    world.work()
+
+    assert world.shopify_shows("SKU-001") == 0
+
+
+def test_two_sales_below_zero_are_not_a_conflict(world):
+    """The first stock webhook is handled when Shopify already shows the second sale."""
+    oversell(world, 0)
+    world.shopify.place_order({"SKU-001": 1})
+    world.erp_down = True
+    world.send(world.webhooks("orders/"))
+    first, _second = world.webhooks("inventory_levels/")
+    world.send([first])
+    world.settle()
+
+    assert world.shopify_shows("SKU-001") == 0
+    assert world.conflicts() == []
+
+
+def test_late_order_below_zero_leaves_no_wrong_figure_behind(world):
+    """Its stock webhook came so much earlier that it was taken for an edit. The next sale must not be."""
+    oversell(world, 0)
+    world.send(world.webhooks("inventory_levels/"))
+    world.work()
+    world.skip_waits()
+    world.work()
+    assert len(world.conflicts()) == 1
+    world.settle()
+
+    world.shopify.place_order({"SKU-001": 1})
+    world.settle()
+
+    assert world.shopify_shows("SKU-001") == 0
+    assert len(world.conflicts()) == 1
+    world.assert_stock_is_equal()
+
+
 # 13
 def test_two_workers_never_run_one_entity_at_once(world):
     numbers = world.shopify.place_orders(100)
