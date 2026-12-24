@@ -10,7 +10,7 @@ import httpx
 import psycopg
 import uvicorn
 
-from hub import clients, drift, errors, load, queue, status, worker
+from hub import connect, drift, errors, load, queue, status, worker
 from hub.api import create_app
 from hub.config import Settings
 
@@ -60,9 +60,8 @@ def parse(arguments: list[str] | None) -> argparse.Namespace:
     return parser.parse_args(arguments)
 
 
-def connect_clients(settings) -> tuple[clients.Shopify, clients.Erp]:
-    http = httpx.Client()
-    return clients.Shopify(settings, http), clients.Erp(settings, http)
+def connect_clients(settings) -> tuple:
+    return connect.clients(settings, httpx.Client())
 
 
 def migrate(conn) -> bool:

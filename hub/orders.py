@@ -50,11 +50,15 @@ def _order(number, name, created_at, cancelled_at, email, currency, total, lines
         "cancelled": cancelled_at is not None,
         "email": email or None,
         "currency": str(currency),
-        "total": _money(total),
-        "lines": sorted(({"sku": sku or None, "quantity": quantity, "price": _money(price)}
+        "total": money(total),
+        "lines": sorted(({"sku": sku or None, "quantity": quantity, "price": money(price)}
                          for sku, quantity, price in lines if quantity),
-                        key=lambda line: (line["sku"] or "", line["price"], line["quantity"])),
+                        key=line_order),
     }
+
+
+def line_order(line: dict) -> tuple:
+    return line["sku"] or "", line["price"], line["quantity"]
 
 
 def _utc(text: str) -> str:
@@ -64,7 +68,7 @@ def _utc(text: str) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def _money(text: str) -> str:
+def money(text: str) -> str:
     """Without trailing zeros: a webhook says 149.00 where GraphQL says 149.0."""
     amount = Decimal(text)
     if not amount.is_finite():

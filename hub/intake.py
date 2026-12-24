@@ -1,4 +1,6 @@
-"""Webhooks: verify, reduce, insert, answer. Nothing here calls Shopify or the ERP.
+"""Webhooks: verify, reduce, insert, answer. Nothing here calls Shopify.
+
+Only Odoo is asked for something, because its webhooks do not hold the figure.
 
 Both functions return the HTTP status. A repeated delivery gets a 200 and is not stored again.
 """

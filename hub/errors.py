@@ -7,12 +7,17 @@ import httpx
 
 
 class Retry(Exception):
-    """Try again later, until the attempts are used up."""
+    """Try again later, until the attempts are used up.
 
-    def __init__(self, reason: str, message: str, wait: float = 0):
+    hold: for so many seconds the other side may still be busy with the request. Until then, no event of
+    the same order may be handled.
+    """
+
+    def __init__(self, reason: str, message: str, wait: float = 0, hold: float = 0):
         super().__init__(message)
         self.reason = reason
         self.wait = wait
+        self.hold = hold
 
 
 class Park(Exception):

@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     erp_base_url: str
     erp_token: str
     erp_webhook_secret: str
+    erp_database: str = ""  # Odoo asks for it only if it serves several
 
     max_attempts: int = 3
     backoff_base_seconds: float = 0.5

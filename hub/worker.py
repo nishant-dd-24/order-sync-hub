@@ -8,7 +8,7 @@ from threading import Event, Thread
 import httpx
 import psycopg
 
-from hub import clients, housekeeping, queue, sync
+from hub import connect, housekeeping, queue, sync
 from hub.errors import Park, Retry, Settle
 
 log = logging.getLogger("hub.worker")
@@ -17,7 +17,7 @@ log = logging.getLogger("hub.worker")
 def run(settings, stop: Event, http: httpx.Client | None = None) -> None:
     """The worker process: some threads that handle events, one that keeps house. Ends when told to stop."""
     http = http or httpx.Client()
-    shopify, erp = clients.Shopify(settings, http), clients.Erp(settings, http)
+    shopify, erp = connect.clients(settings, http)
     threads = [Thread(target=_work, args=(settings, shopify, erp, stop)) for _ in range(settings.worker_threads)]
     threads.append(Thread(target=housekeeping.run, args=(settings, shopify, erp, http, stop)))
     for thread in threads:
@@ -68,6 +68,9 @@ def _run(conn, event, shopify, erp, settings) -> str:
         return f"dead/{error.reason}"
     except Retry as error:
         housekeeping.mark_down(conn, error)
+        if error.hold:
+            queue.hold(conn, event, error.hold, error.reason, str(error))
+            return f"held/{error.reason}"
         return _retry(conn, event, settings, error.reason, str(error), error.wait)
     except Exception as error:
         log.exception("Event %s failed", event.id)

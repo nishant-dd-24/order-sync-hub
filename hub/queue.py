@@ -95,6 +95,16 @@ def settle(conn, event, seconds) -> None:
     )
 
 
+def hold(conn, event, seconds, reason, error) -> None:
+    """Keep the claim, and with it the entity, although nobody works on it. reap ends it when the time is up."""
+    held = conn.execute(
+        """update events set lease_until = now() + make_interval(secs => %s), reason = %s, last_error = %s
+            where id = %s and claim_no = %s and status = 'in_progress'""",
+        (seconds, reason, error, event.id, event.claim_no))
+    if held.rowcount == 0:
+        raise LostClaim(f"event {event.id}, claim {event.claim_no}")
+
+
 def _end_claim(conn, event, changes, **values) -> None:
     ended = conn.execute(
         f"""update events set lease_until = null, {changes}

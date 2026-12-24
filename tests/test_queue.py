@@ -339,3 +339,34 @@ def test_replay_without_a_name_releases_nothing(conn):
         queue.replay(conn, "")
 
     assert row(conn, event_id).status == "dead"
+
+
+# A request that may still be running on the other side
+
+
+def test_hold_keeps_the_entity_to_itself(conn):
+    add(conn, "d1")
+    add(conn, "d2")
+    event = queue.claim(conn, LEASE)
+
+    queue.hold(conn, event, 120, "erp_unavailable", "no answer")
+
+    held = conn.execute("""select status, reason, last_error, extract(epoch from lease_until - now())
+                             from events where id = %s""", (event.id,)).fetchone()
+    assert held[:3] == ("in_progress", "erp_unavailable", "no answer") and 115 < held[3] <= 120
+    assert queue.claim(conn, LEASE) is None, "the other event of this order has to wait too"
+    assert queue.reap(conn, max_attempts=3) == 0
+
+    expire_lease(conn, event.id)
+    assert queue.reap(conn, max_attempts=3) == 1
+    assert queue.claim(conn, LEASE).id == event.id, "the held event goes first"
+
+
+def test_hold_needs_the_claim(conn):
+    add(conn)
+    event = queue.claim(conn, LEASE)
+    expire_lease(conn, event.id)
+    queue.reap(conn, max_attempts=3)
+    queue.claim(conn, LEASE)
+    with pytest.raises(queue.LostClaim):
+        queue.hold(conn, event, 120, "erp_unavailable", "no answer")

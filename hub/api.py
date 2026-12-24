@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from hub import clients, drift, errors, intake, load, queue, status
+from hub import connect, drift, errors, intake, load, queue, status
 
 log = logging.getLogger("hub.api")
 
@@ -64,7 +64,7 @@ Body = Annotated[bytes, Depends(raw_body)]
 
 def create_app(settings, http: httpx.Client | None = None) -> FastAPI:
     http = http or httpx.Client()
-    shopify, erp = clients.Shopify(settings, http), clients.Erp(settings, http)
+    shopify, erp = connect.clients(settings, http)
     # Shopify waits five seconds. Without a database it has to hear so in time, and sends the webhook again.
     pool = ConnectionPool(settings.database_url, min_size=1, max_size=10, open=False, timeout=4,
                           kwargs={"autocommit": True})
