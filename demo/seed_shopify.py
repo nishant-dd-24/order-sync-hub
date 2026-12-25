@@ -107,7 +107,7 @@ def orders(options) -> None:
         if result["userErrors"]:
             # The limit for development stores can also arrive here. Anything else repeats, so stop after that.
             text = json.dumps(result["userErrors"])
-            if "limit" in text.lower() or "minute" in text.lower():
+            if any(word in text.lower() for word in ("limit", "minute", "too many")):
                 time.sleep(20)
                 continue
             sys.exit(f"Order refused: {text}")
