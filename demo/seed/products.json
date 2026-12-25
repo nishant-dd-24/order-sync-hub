@@ -1,0 +1,11 @@
+{
+  "currency": "INR",
+  "products": [
+    {"sku": "HTW-PLN-004", "name": "No. 4 Smoothing Plane", "price": 4200, "units": 2000},
+    {"sku": "HTW-CHS-025", "name": "Bevel-Edge Chisel 25 mm", "price": 850, "units": 2000},
+    {"sku": "HTW-SAW-015", "name": "Dovetail Saw 15 tpi", "price": 2300, "units": 2000},
+    {"sku": "HTW-MAL-001", "name": "Joiner's Mallet", "price": 1150, "units": 2000},
+    {"sku": "HTW-SQR-150", "name": "Try Square 150 mm", "price": 990, "units": 2000},
+    {"sku": "HTW-STN-1K0", "name": "Sharpening Stone 1000 grit", "price": 1450, "units": 2000}
+  ]
+}

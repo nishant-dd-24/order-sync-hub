@@ -1,0 +1,44 @@
+# Runs a real Odoo 20 beside the hub. Use it together with compose.yaml.
+services:
+  mock-shopify:
+    profiles: ["mock"]
+  mock-erp:
+    profiles: ["mock"]
+
+  odoo-db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: ${ODOO_DB_PASSWORD:?set it in .env}
+      POSTGRES_DB: postgres
+    volumes:
+      - odoo-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "odoo", "-d", "postgres"]
+      interval: 2s
+      retries: 30
+
+  odoo:
+    image: odoo:20.0
+    depends_on:
+      odoo-db:
+        condition: service_healthy
+    command: ["--", "-d", "hub", "-i", "sale_management,stock,base_automation", "--no-database-list"]
+    environment:
+      HOST: odoo-db
+      USER: odoo
+      PASSWORD: ${ODOO_DB_PASSWORD}
+      HUB_WEBHOOK_URL: http://hub:${ERP_WEBHOOK_SECRET}@api:8000/webhooks/erp
+    ports:
+      - "127.0.0.1:8069:8069"
+    volumes:
+      - odoo-data:/var/lib/odoo
+      - ./demo/seed:/seed:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8069/web/health')"]
+      interval: 2s
+      retries: 150
+
+volumes:
+  odoo-db:
+  odoo-data:
