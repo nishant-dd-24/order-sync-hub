@@ -93,7 +93,8 @@ create table alerts (
   status       text not null default 'open' check (status in ('open','closed')),
   created_at   timestamptz not null default now(),
   closed_at    timestamptz,
-  closed_by    text
+  closed_by    text,
+  in_slack     boolean not null default false  -- Slack has a message about this alert or the one it replaced
 );
 create table audit_log (
   id     bigint generated always as identity primary key,

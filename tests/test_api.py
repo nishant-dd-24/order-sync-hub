@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from psycopg.conninfo import make_conninfo
 
 from hub import housekeeping, queue, worker
-from hub.__main__ import main
+from hub.__main__ import main, migrate
 from hub.api import create_app
 from support import World, fresh_schema
 
@@ -236,6 +236,51 @@ def test_alert_goes_to_slack_too(new_world):
         assert api.post("/api/alerts", headers=TOKEN, json=alert).status_code == 200, "Slack must not stop an alert"
 
     assert "2 orders parked." in sent[0]["text"] and FORM in sent[0]["text"]
+
+
+def test_migrate_adds_the_slack_column_to_older_tables(world, api):
+    world.conn.execute("alter table alerts drop column in_slack")
+
+    assert migrate(world.conn) is False
+
+    assert api.post("/api/alerts", headers=TOKEN, json={
+        "kind": "dead_letters", "text": "t", "approval_url": FORM}).status_code == 200
+    assert world.value("select in_slack from alerts") is False
+
+
+def test_slack_hears_of_an_outage_once_until_somebody_answers(new_world):
+    world = new_world(slack_webhook_url="https://hooks.slack.example/x")
+    sent, answers = [], [500, 200, 200, 200, 200]
+
+    def slack(request):
+        sent.append(json.loads(request.content)["text"])
+        return httpx.Response(answers[len(sent) - 1])
+
+    with TestClient(create_app(world.settings, http=httpx.Client(transport=httpx.MockTransport(slack)))) as api:
+        def raise_alert(text, kind="dead_letters"):
+            return api.post("/api/alerts", headers=TOKEN, json={"kind": kind, "text": text, "approval_url": FORM}).json()["id"]
+
+        first = raise_alert("1 order parked.")
+        raise_alert("2 orders parked.")
+        assert [text.split(".")[0] for text in sent] == ["1 order parked", "2 orders parked"], "Slack refused the first one"
+
+        park_orders(world, 3)
+        for count in range(3, 38):
+            raise_alert(f"{count} orders parked.")
+        assert len(sent) == 2
+        assert api.get("/api/status").json()["alert"]["text"] == "37 orders parked.", "the page keeps up"
+
+        raise_alert("1 record differs.", kind="drift")
+        raise_alert("1 record differs.", kind="drift")
+        assert len(sent) == 4, "the nightly check has its own message each night"
+
+        # The form in the Slack message belongs to an alert that newer ones have replaced.
+        assert api.post("/api/dead-letters/replay", headers=TOKEN,
+                        json={"approved_by": "Nishant", "alert_id": first}).json() == {"events": 3}
+        assert api.get("/api/status").json()["alert"] is None
+
+        raise_alert("1 order parked.")
+        assert len(sent) == 5, "the next outage is news again"
 
 
 # Check, repair, backfill

@@ -65,10 +65,14 @@ def connect_clients(settings) -> tuple:
 
 
 def migrate(conn) -> bool:
-    """Create the tables if they are not there yet. Return whether that was needed."""
+    """Create the tables if they are not there yet. Return whether that was needed.
+
+    Tables from before Slack was told only once per outage get the column for it.
+    """
     with conn.transaction():
         conn.execute("select pg_advisory_xact_lock(hashtext('order-sync-hub migrate'))")
         if conn.execute("select to_regclass('events')").fetchone()[0]:
+            conn.execute("alter table alerts add column if not exists in_slack boolean not null default false")
             return False
         conn.execute(SCHEMA.read_text())
         return True

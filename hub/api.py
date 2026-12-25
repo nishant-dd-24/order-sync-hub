@@ -159,15 +159,25 @@ def create_app(settings, http: httpx.Client | None = None) -> FastAPI:
 
     @app.post("/api/alerts", dependencies=with_token)
     def raise_alert(alert: Alert, conn: Conn) -> dict:
+        """Replace the open alert of this kind. The page shows the newest one.
+
+        Slack hears of parked events once, until somebody answers. The form in that message releases
+        everything that is parked by then, so it stays good when more orders join.
+        """
         with conn.transaction():
-            conn.execute("""update alerts set status = 'closed', closed_at = now(), closed_by = 'a newer alert'
-                             where kind = %s and status = 'open'""", (alert.kind,))
-            [number] = conn.execute("insert into alerts (kind, text, approval_url) values (%s, %s, %s) returning id",
-                                    (alert.kind, alert.text, alert.approval_url)).fetchone()
-        if settings.slack_webhook_url:
+            replaced = conn.execute("""update alerts set status = 'closed', closed_at = now(), closed_by = 'a newer alert'
+                                        where kind = %s and status = 'open' returning in_slack""", (alert.kind,)).fetchall()
+            told = alert.kind == "dead_letters" and any(in_slack for [in_slack] in replaced)
+            [number] = conn.execute(
+                "insert into alerts (kind, text, approval_url, in_slack) values (%s, %s, %s, %s) returning id",
+                (alert.kind, alert.text, alert.approval_url, told)).fetchone()
+        if settings.slack_webhook_url and not told:
+            text = f"{alert.text} {alert.approval_url}"
+            if alert.kind == "dead_letters":
+                text += "\nThis is the only message until somebody answers, even if more orders are parked."
             try:
-                http.post(settings.slack_webhook_url, json={"text": f"{alert.text} {alert.approval_url}"},
-                          timeout=5).raise_for_status()
+                http.post(settings.slack_webhook_url, json={"text": text}, timeout=5).raise_for_status()
+                conn.execute("update alerts set in_slack = true where id = %s", (number,))
             except httpx.HTTPError as error:
                 log.warning("Slack did not take alert %s: %s", number, type(error).__name__)
         return {"id": number}

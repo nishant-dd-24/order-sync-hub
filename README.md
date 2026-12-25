@@ -50,7 +50,7 @@ If both sides change the same record, the owner's value wins and the other value
 
 | What happens | What the hub does |
 |---|---|
-| The ERP is down | Stores the orders, tries again, then parks them and raises one alert. A person approves the replay in an n8n form |
+| The ERP is down | Stores the orders, tries again, then parks them and raises one alert. Slack gets one message until somebody answers, however many orders follow. A person approves the replay in an n8n form |
 | Shopify sends a webhook twice | Stores it once |
 | Webhooks arrive in the wrong order | Keeps the newest version and drops older ones |
 | A webhook never arrives | Compares order counts with Shopify, reports the lost order and fetches it with the backfill form |
