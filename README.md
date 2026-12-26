@@ -105,7 +105,7 @@ Report failures with `errors.check`, so that the hub knows whether to try again 
 5. Run `python -m hub bootstrap` and read the plan. Then run it with `--apply`.
 6. Run `python -m hub subscribe --url https://…/webhooks/shopify`, and repeat it every night. Shopify removes subscriptions whose deliveries keep failing.
 
-The Odoo adapter has been tested against a real Odoo 20.0 Community. Shopify has only been tested as a mock that follows its documented rules. The hub has not run against a real shop yet.
+The Odoo adapter has been tested against a real Odoo 20.0 Community. On 26 December 2026 the hub ran between a Shopify development store and Odoo 20.0 Community, with made-up orders. During an Odoo outage 37 orders waited. After approval both sides held the same 500 orders, and the check found no differences. It has not run for a live shop with real customers yet.
 
 ## Commands
 
