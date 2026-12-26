@@ -649,6 +649,16 @@ def test_command_line_covers_an_outage(world, command):
         "backfill", "--from", "2026-11-01", "--to", "2026-11-30", "--by", "you")
 
 
+def test_command_line_counts_one_difference_in_the_singular(world, command):
+    world.shopify.place_orders(2)
+    world.settle()
+    world.http.delete("http://erp/_mock/orders/shopify:1001")
+    assert "1 record differs." in command("drift")
+
+    world.http.delete("http://erp/_mock/orders/shopify:1002")
+    assert "2 records differ." in command("drift")
+
+
 def test_command_line_creates_missing_subscriptions_only(world, command):
     url = "https://hub.example/webhooks/shopify"
 

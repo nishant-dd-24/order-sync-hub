@@ -109,8 +109,9 @@ def show_drift(conn, settings, options) -> str:
     compared = f"{result['orders_shopify']} orders in Shopify, {result['orders_erp']} in the ERP, {result['skus']} SKUs."
     if not result["differences"]:
         return f"No differences. {compared}"
+    verb = "differs" if result["differences"] == 1 else "differ"
     # Values are left out: one of them could be a customer's address.
-    return "\n".join([f"{status.plural(result['differences'], 'record')} differ. {compared}",
+    return "\n".join([f"{status.plural(result['differences'], 'record')} {verb}. {compared}",
                       *(f"  {item['entity']}  {item['kind']}  {item['field'] or ''}".rstrip()
                         for item in result["items"])])
 
